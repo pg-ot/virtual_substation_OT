@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Microgrid Training Lab</title>
+<style>
+:root{color-scheme:dark;--bg:#0b111b;--panel:#111c2b;--border:#26364a;--text:#e9f2ff;--muted:#a3b4c9;--live:#45dbc3;--cold:#53677f;--warn:#ffc778;--bad:#ff7b86}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,sans-serif}main{max-width:1500px;margin:auto;padding:20px}header,.panel-title,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.actions{justify-content:flex-start}h1{font-size:clamp(22px,3vw,32px);margin:0}h2{font-size:16px;margin:0}p{margin:5px 0;color:var(--muted)}.tag{padding:6px 10px;border:1px solid var(--border);border-radius:6px;color:var(--live);font-size:13px}.tag.bad{color:var(--bad);border-color:var(--bad)}.metrics,.layout{display:grid;gap:14px;margin-top:14px}.metrics{grid-template-columns:repeat(6,minmax(0,1fr))}.layout{grid-template-columns:minmax(0,3fr) minmax(300px,1fr);align-items:start}.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;min-width:0}.metrics span{display:block;color:var(--muted);font-size:12px}.metrics strong{display:block;margin-top:4px;font-size:18px}.diagram{overflow:auto;margin:10px -4px 2px}svg{width:100%;min-width:760px;display:block;background:#0d1725;border-radius:8px}svg text{fill:var(--text);font:13px system-ui,sans-serif;text-anchor:middle}svg .caption{fill:var(--muted);font-size:12px}svg .wire,svg .bus{fill:none;stroke:var(--cold);stroke-width:3;stroke-linecap:round}svg .bus{stroke-width:8}svg .live{stroke:var(--live)}svg .bus.locked{stroke:var(--bad)}svg .device{cursor:pointer}svg .device rect{fill:#16273b;stroke:#688099}svg .device:hover rect,svg .device:focus-visible rect{stroke:white;stroke-width:2}svg .device.closed rect{stroke:var(--live)}svg .device.pending rect{stroke:var(--warn);stroke-dasharray:4 3}svg .device.bad rect{stroke:var(--bad);stroke-width:2}svg .machine{fill:#17273b;stroke:#688099;stroke-width:2}svg .machine.live{stroke:var(--live)}svg .coupling{stroke:#a3b4c9;stroke-width:3;stroke-dasharray:3 4}button,select{color:var(--text);background:#182a40;border:1px solid #39516a;border-radius:6px;padding:6px 10px;font:inherit}button{cursor:pointer}button:hover{border-color:var(--live)}button:disabled{opacity:.45;cursor:default}.primary{background:#174a48;border-color:#3ba99c}.sidebar{display:grid;gap:14px}.stack{display:grid;gap:7px;margin-top:10px}.row{display:flex;justify-content:space-between;align-items:center;gap:8px}.row span{color:var(--muted)}.warn{color:var(--warn)}.bad{color:var(--bad)}.small{font-size:12px}.legend{display:flex;gap:15px;flex-wrap:wrap}.legend i{display:inline-block;width:12px;height:3px;vertical-align:middle;margin-right:5px;background:var(--cold)}.legend .on{background:var(--live)}.feed{margin-top:14px;max-height:380px;overflow:auto}table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);vertical-align:top}th{color:var(--muted)}td:first-child,td:nth-child(2){white-space:nowrap}tr.rejected td,tr.protection td{color:var(--warn)}tr.alarm td{color:var(--bad)}output{display:block;min-height:1.6em;margin-top:8px;color:var(--warn)}details summary{cursor:pointer}@media(max-width:1100px){.layout{grid-template-columns:1fr}.sidebar{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}.metrics{grid-template-columns:repeat(3,1fr)}}@media(max-width:550px){main{padding:12px}.metrics{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<main>
+<header><div><h1>Microgrid training lab</h1><p>Fictional site · 18 breakers · Illustrative ratings · Increment 1: plant model and supervisor</p></div>
+<div class="actions"><span class="tag" id="link">Connecting</span><span class="tag" id="clock"></span></div></header>
+<section class="metrics" aria-label="System overview">
+<div class="card"><span>LOAD BUS SUPPLY</span><strong id="source"></strong></div>
+<div class="card"><span>LOAD BUS DEMAND</span><strong id="demand"></strong></div>
+<div class="card"><span>GRID-FORMING SOURCE</span><strong id="forming"></strong></div>
+<div class="card"><span>ESSENTIAL SERVICES</span><strong id="essential"></strong></div>
+<div class="card"><span>BATTERY / UPS</span><strong id="storage"></strong></div>
+<div class="card"><span>GENSET DG1</span><strong id="genset"></strong></div>
+</section>
+<div class="layout">
+<section class="card"><div class="panel-title"><h2>Electrical single-line view</h2><div class="actions">
+<select id="lineup" aria-label="Lineup"><option value="normal">Normal lineup</option><option value="legacy">Legacy HTML lineup</option></select><button id="reset">Reset</button></div></div>
+<p class="small">Select a breaker to request open or close. The diagram shows confirmed feedback, not the request.</p>
+<div class="diagram"><svg id="sld" viewBox="-110 0 1060 620" role="group" aria-label="Interactive microgrid single-line diagram"></svg></div>
+<div class="legend small"><span><i class="on"></i>Energized</span><span><i></i>De-energized</span><span>C closed · O open · ? intermediate · dashed: command in progress · red: failed or lockout</span></div>
+<output id="message" aria-live="polite"></output></section>
+<aside class="sidebar">
+<section class="card"><h2>Supervisor</h2><div class="stack">
+<div class="row"><span>Automatic outage recovery</span><button data-act="auto"></button></div>
+<div class="row"><span>Sequence</span><strong id="seqName"></strong></div>
+<div id="seqStep" class="small"></div><div id="alarms" class="small bad"></div>
+<div class="actions"><button class="primary" data-seq="transfer" data-target="Q2-1">Transfer to microgrid</button><button class="primary" data-seq="transfer" data-target="Q3">Transfer to utility</button></div>
+<div class="actions"><button data-seq="return">Return to utility</button><button data-seq="outage">Start recovery</button><button data-seq="abort">Abort</button><button data-seq="acknowledge">Acknowledge</button></div>
+<div class="row"><span>DG1</span><div class="actions"><button data-genset="start">Start</button><button data-genset="stop">Stop</button></div></div>
+</div></section>
+<section class="card"><h2>Scenario: conditions</h2><div class="stack" id="conditions"></div></section>
+<section class="card"><h2>Scenario: faults and mechanisms</h2><div class="stack" id="faults"></div>
+<div class="stack"><div class="row"><span>Breaker</span><select id="mechTag" aria-label="Breaker"></select></div>
+<div class="row"><span>Behaviour</span><select id="mechMode" aria-label="Behaviour"><option value="">Healthy, 0.2 s</option><option value="slow">Slow, 1.5 s</option><option value="stuck">Fails to move</option><option value="intermediate">Stuck intermediate</option></select></div>
+<button id="mechApply">Apply</button>
+<div class="row"><span>Clock speed</span><select id="speed" aria-label="Clock speed"><option value="1">1x</option><option value="10">10x</option><option value="60">60x</option><option value="600">600x</option></select></div></div></section>
+</aside>
+</div>
+<section class="card feed"><h2>Sequence of events</h2><table><thead><tr><th>Sim time s</th><th>Origin</th><th>Event</th><th>Request</th></tr></thead><tbody id="events"></tbody></table></section>
+<p class="small">Training model with discrete energized states and an active-power balance. No protection coordination, fault current, inverter dynamics or earthing study. Real GOOSE and MMS arrive in later increments.</p>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const devices = [
+ ['Q1',760,65],['Q1-1',700,149],['Q1-2',610,149],['Q1-3',766,190],['Q1A',863,148],
+ ['Q2E',-45,102],['Q2',72,102],['Q2A',160,102],['Q2D',238,102],['Q2B',316,102],['Q2C',397,102],
+ ['Q2-1',310,310],['Q3',641,356],['NE1',120,230],
+ ['Q3-1',244,478],['Q3-2',418,478],['Q3-3',595,478],['Q3-4',768,478],['Q3-5',105,478]
+];
+let state = null, lastEvent = '', lastView = '';
+
+async function send(body){
+ try{
+  const response = await fetch('/api/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const result = await response.json();
+  $('message').textContent = response.ok ? '' : (result.message || result.error || 'Request failed');
+ }catch(error){ $('message').textContent = 'No response from the lab service'; }
+}
+const esc = value => String(value).replace(/[&<>"']/g, c => '&#'+c.charCodeAt(0)+';');
+function text(x,y,value,caption=false){return '<text x="'+x+'" y="'+y+'"'+(caption?' class="caption"':'')+'>'+esc(value)+'</text>';}
+function wire(d,on,bus=false,locked=false){return '<path class="'+(bus?'bus':'wire')+(on?' live':'')+(locked?' locked':'')+'" d="'+d+'"/>';}
+function machine(x,y,name,on){return '<circle class="machine'+(on?' live':'')+'" cx="'+x+'" cy="'+y+'" r="17"/>'+text(x,y+4,name);}
+
+function draw(s){
+ const b = id => s.breakers[id].position === 'closed';
+ const {utility,micro,load,transformerPath,viaUtility,viaMicro} = s.bus;
+ const out = [], path = (...args) => out.push(wire(...args));
+ const dg = s.dg.state === 'running', bess = s.available.bess && b('Q2D');
+ out.push(text(150,22,'MICROGRID SOURCES',true),text(760,29,'UTILITY SUPPLY',true),text(487,398,'COMMON LOAD BUS',true));
+ path('M760 40V119',s.available.utility); path('M565 119H897',utility,true);
+ path('M610 119V208H487V174',utility);path('M700 119V241H551V174',utility);
+ path('M766 119V268H685',utility);path('M685 268H641V356',transformerPath);path('M641 356V413',viaUtility);
+ path('M863 119V229H902V304',utility&&b('Q1A'));
+ path('M-45 158H450',micro,true,s.lockouts.micro_bus);
+ path('M-45 61V102',dg);path('M-45 102V158',micro&&b('Q2E'));
+ path('M72 61V158',micro&&b('Q2'));
+ path('M160 61V102',s.available.pv);path('M160 102V158',s.running.pv);
+ path('M238 61V102',s.available.bess);path('M238 102V158',micro&&bess);
+ path('M316 158V64H551V120',s.running.m2&&b('Q2B'));path('M397 158V90H487V120',s.running.m1&&b('Q2C'));
+ path('M120 158V230',micro&&b('NE1'));path('M120 230V258M104 258h32M110 265h20M116 272h8',b('NE1'));
+ path('M310 158V310',micro);path('M310 310V413',viaMicro);path('M54 413H815',load,true,s.lockouts.load_bus);
+ for(const [x,id] of [[105,'Q3-5'],[244,'Q3-1'],[418,'Q3-2'],[595,'Q3-3'],[768,'Q3-4']]){
+  path('M'+x+' 413V455',load);path('M'+x+' 496V550',id==='Q3-3'?s.essential.supplied:load&&b(id));}
+ const m3 = load&&b('Q3-4');
+ path('M768 550H902V359',m3);
+ out.push(text(-45,52,'DG1'),text(72,54,'Fleet EV'),text(160,54,'PV'),text(238,54,'BESS'),text(487,218,'Utility-driven M/G sets',true));
+ for(const [x,num,on] of [[487,1,s.running.m1],[551,2,s.running.m2]])
+  out.push('<path class="coupling" d="M'+x+' 139V161"/>',machine(x,125,'G'+num,on&&b(num===1?'Q2C':'Q2B')),machine(x,174,'M'+num,on));
+ out.push('<path class="coupling" d="M902 315V346"/>',machine(902,304,'G3',m3),machine(902,359,'M3',m3));
+ out.push('<circle class="machine" cx="686" cy="268" r="14"/><circle class="machine" cx="662" cy="268" r="14"/>',text(675,295,'Transformer',true));
+ out.push('<rect x="560" y="520" width="70" height="22" rx="4" fill="#16273b" stroke="'+(s.ups.onBattery?'#ffc778':'#688099')+'"/>',text(595,536,'UPS'));
+ out.push(text(105,575,'Workshop'),text(244,575,'Administration'),text(418,575,'Water services'),text(595,575,'Essential services'),text(768,575,'Facilities'));
+ for(const [id,x,y] of devices){
+  const d = s.breakers[id];
+  const mark = d.position==='closed'?'C':d.position==='open'?'O':'?';
+  const cls = 'device'+(d.position==='closed'?' closed':'')+(d.pending?' pending':'')+(d.failure||d.position==='intermediate'?' bad':'');
+  const detail = d.name+(d.failure?' · '+d.failure:'')+(d.block?' · Close blocked: '+d.block:'');
+  out.push('<g class="'+cls+'" data-id="'+id+'" tabindex="0" role="button" aria-label="'+esc(id+' '+d.name+', '+d.position)+'" transform="translate('+x+' '+y+')"><title>'+esc(detail)+'</title><rect x="-35" y="-13" width="70" height="26" rx="5"/>'+text(0,4,id+' '+mark)+'</g>');
+ }
+ const view = out.join('');
+ if(view===lastView) return;
+ const focus = document.activeElement?.dataset?.id;
+ $('sld').innerHTML = lastView = view;
+ if(focus) $('sld').querySelector('[data-id="'+focus+'"]')?.focus();
+}
+
+function toggleRow(label,on,attrs,onText='On',offText='Off'){
+ return '<div class="row"><span>'+label+'</span><button '+attrs+' aria-pressed="'+on+'">'+(on?onText:offText)+'</button></div>';
+}
+function panel(id,html){const node=$(id); if(node.dataset.html!==html){const key=document.activeElement?.dataset?.key; node.innerHTML=node.dataset.html=html; if(key) node.querySelector('[data-key="'+key+'"]')?.focus();}}
+
+function render(s){
+ state = s;
+ const sup = s.supervisor;
+ $('clock').textContent = 'Sim '+s.time.toFixed(0)+' s · '+s.speed+'x';
+ $('source').textContent = s.source;
+ $('demand').textContent = s.demand.load.toFixed(1)+(s.capacity?' / '+s.capacity.toFixed(0):'')+' kW';
+ $('forming').textContent = s.forming || 'None';
+ $('essential').textContent = !s.essential.supplied?'SUPPLY LOST':s.ups.onBattery?'On UPS battery':'Supplied';
+ $('essential').className = !s.essential.supplied?'bad':s.ups.onBattery?'warn':'';
+ $('storage').textContent = s.bess.soc.toFixed(1)+' % / '+(100*s.ups.kwh/s.ups.capacity).toFixed(0)+' %';
+ $('genset').textContent = s.dg.state+' · '+s.dg.fuel.toFixed(0)+' L';
+ $('seqName').textContent = sup.name ? sup.name+' · '+sup.status : 'Idle';
+ $('seqStep').textContent = sup.step+(sup.reason?' · '+sup.reason:'');
+ $('alarms').textContent = [...sup.alarms, ...(s.violations.length?['VIOLATION: '+s.violations.join(', ')]:[])].join(' · ');
+ document.querySelector('[data-act="auto"]').textContent = sup.auto?'On':'Off';
+ const running = sup.status==='running';
+ for(const button of document.querySelectorAll('[data-seq]')){
+  const action = button.dataset.seq;
+  let why = '';
+  if(action==='abort') why = running?'':'No sequence running';
+  else if(action==='acknowledge') why = sup.status==='held'||sup.status==='done'?'':'Nothing to acknowledge';
+  else if(running) why = 'A sequence is running';
+  else if(sup.status==='held') why = 'Acknowledge the held sequence first';
+  else if(action==='transfer') why = sup.transfer[button.dataset.target];
+  else if(action==='return') why = sup.utilityHealthySeconds<60?'Utility healthy for '+sup.utilityHealthySeconds.toFixed(0)+' of 60 s':'';
+  button.disabled = Boolean(why); button.title = why;
+ }
+ const a = s.available;
+ panel('conditions', [['utility','Utility source'],['pv','PV available'],['drive1','M1/G1 drive healthy'],['drive2','M2/G2 drive healthy'],['bess','Battery inverter available']]
+   .map(([k,l])=>toggleRow(l,a[k],'data-key="'+k+'" data-available="'+k+'"')).join('')
+   +toggleRow('DG1 start failure injected',s.dg.startFails,'data-key="dgfail" data-dgfail="1"','Yes','No')
+   +'<div class="row"><span>Set battery SOC</span><div class="actions"><button data-key="soc90" data-soc="90">90 %</button><button data-key="soc25" data-soc="25">25 %</button></div></div>');
+ panel('faults', [['load_bus','Load bus'],['micro_bus','Microgrid bus'],['transformer','Transformer']].map(([z,l])=>{
+   const action = !s.lockouts[z]?['fault','Inject fault']:s.faults[z]?['clear_fault','Clear cause']:['reset_lockout','Reset lockout'];
+   return '<div class="row"><span'+(s.lockouts[z]?' class="bad"':'')+'>'+l+(s.lockouts[z]?' locked out':'')+'</span><button data-key="'+z+'" data-zone="'+z+'" data-do="'+action[0]+'">'+action[1]+'</button></div>';}).join(''));
+ const newest = s.events.length ? s.events[0].seq+':'+s.events[0].t : '';
+ if(newest!==lastEvent){
+  lastEvent = newest;
+  $('events').replaceChildren(...s.events.map(e=>{const row=document.createElement('tr');row.className=e.kind;for(const v of [e.t.toFixed(1),e.origin,e.detail,e.request??''])row.insertCell().textContent=v;return row;}));
+ }
+ draw(s);
+}
+
+function operate(id){
+ const d = state?.breakers[id]; if(!d) return;
+ send({type:'breaker',tag:id,close:d.position!=='closed'});
+}
+$('sld').addEventListener('click',e=>{const d=e.target.closest('[data-id]');if(d)operate(d.dataset.id);});
+$('sld').addEventListener('keydown',e=>{const d=e.target.closest('[data-id]');if(d&&(e.key==='Enter'||e.key===' ')){e.preventDefault();operate(d.dataset.id);}});
+document.addEventListener('click',e=>{
+ const c = e.target.closest('button'); if(!c||!state) return;
+ const d = c.dataset;
+ if(d.seq) send({type:'sequence',action:d.seq,target:d.target});
+ else if(d.genset) send({type:'genset',action:d.genset});
+ else if(d.act==='auto') send({type:'auto',value:!state.supervisor.auto});
+ else if(d.available) send({type:'available',key:d.available,value:!state.available[d.available]});
+ else if(d.dgfail) send({type:'dg_start_fails',value:!state.dg.startFails});
+ else if(d.soc) send({type:'level',key:'soc',value:Number(d.soc)});
+ else if(d.zone) send({type:d.do,zone:d.zone});
+});
+$('reset').onclick = () => send({type:'reset',lineup:$('lineup').value});
+$('speed').onchange = () => send({type:'speed',value:Number($('speed').value)});
+$('mechTag').replaceChildren(...devices.map(([id])=>new Option(id,id)));
+$('mechApply').onclick = () => {const m=$('mechMode').value;send({type:'mechanism',tag:$('mechTag').value,delay:m==='slow'?1.5:0.2,failMode:m==='slow'?'':m});};
+
+const stream = new EventSource('/api/events');
+stream.onmessage = e => {$('link').textContent='Live';$('link').classList.remove('bad');render(JSON.parse(e.data));};
+stream.onerror = () => {$('link').textContent='STALE: connection lost';$('link').classList.add('bad');};
+</script>
+</body>
+</html>

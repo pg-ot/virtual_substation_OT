@@ -34,3 +34,6 @@ Thumbs.db
 # Compiled executables
 goose_publisher_example
 goose_subscriber_example
+
+# Python caches
+__pycache__/
