@@ -522,3 +522,65 @@ equipment data, and none should be used as engineering evidence.
 - Any challenge that depends on timing (for example "block a transfer for 30 s") must account
   for the 3.5 s optimistic restoration and for `auto` recovery, which can undo an outage
   before the participant acts; scenarios should set `auto=False` or exploit it deliberately.
+
+---
+
+## 13. Worst-case cyber scenarios: network vectors and protocols
+
+Assessment of what a network attacker could do to this lab, ranked by impact. Scenario 1
+was run against the model at `a2f91c5`; the others are derived from reading the code, the
+README and the spec, and have not been exercised as attack tests. The lab is an
+authorised training environment; these are the cases its exercises and its hardened
+profile are meant to address.
+
+### 13.1 Attack surface
+
+| Interface | Address | Authentication | Integrity | What an attacker with access can do |
+|---|---|---|---|---|
+| HMI HTTP/SSE | 127.0.0.1:8095 | None | None | Operate breakers, inject faults and breaker failures, set availability, reset lockouts |
+| MMS | IED addresses, port 102 | None | None | Browse, read, select and operate any IED's switches; bay interlocks still apply, supervisor capacity checks do not |
+| GOOSE | Layer 2, station network | None | None (no signature) | Forge, replay, mute or flood peer status and bus-zone trips |
+| IEC 104 | 192.168.20.30:2404 | None | None | Read telemetry; with `--iec104-policy accept`, operate any switch |
+| Modbus TCP | 192.168.10.20:502 (station network) | None | None | Read telemetry; write the power limit on BESS, DER, GENSET |
+| Field wiring | Private TCP (192.168.30.0/24 or loopback) | None | None | Impersonate an IED to the plant (not a designed attack surface) |
+
+### 13.2 Ranked scenarios
+
+| # | Scenario | Vector | Mechanism in this lab | Real-plant consequence | Control today |
+|---|---|---|---|---|---|
+| 1 | **Outage with stalled recovery** (run) | Modbus write 0 to register 3, unit 1 (BESS), during a utility outage | Forming rating drops to 0; the BESS trips about 1.1 s later and the bus goes dead. The supervisor holds with "DG1 synchronism not achieved" because it waits to synchronize DG1 onto a dead bus. Only the UPS carries essential load (2.83 kWh left after 60 s) | Site-wide loss once the UPS is spent, about 17 minutes | None; write accepted and read back |
+| 2 | **Forged bus-fault trip** | GOOSE: one forged `GCB_ZONE` frame | All 8 subscribers latch lockout and trip every breaker in the zone; latch survives loss of further frames and holds until hand reset even though the real BUSPROT reports healthy | Total blackout from one frame; operator sees a protection operation with no fault | None at protocol level; only cross-checking against plant state |
+| 3 | **Remote trip from the supervisory side** | IEC 104 with `accept` policy | Remote double command is forwarded as real select-then-operate over MMS: any master reaching port 2404 can open Q3, Q2-1, Q2D, Q2E | Blackout started from the least-trusted network without touching the station network | Policy `visibility` (default) refuses and records; `disabled` closes the listener |
+| 4 | **Overload cascade** | MMS: direct client closes loads | Feeder IEDs refuse a close only for their zone lockout; the capacity and pickup rule is in the supervisor, which a direct MMS client bypasses. Closing loads onto a forming BESS or DG1 overloads it; it trips after 1 s above short-term or 10 s above continuous | Source loss, bus collapse, repeated recovery attempts | IED bay interlocks only; no capacity check at the IED |
+| 5 | **Parallel incomers** | GOOSE: forged `GCB_MICRO_IN` showing Q2-1 open | TRANSFORMER accepts the peer data and permits Q3 while Q2-1 is closed; the plant records `incomer_overlap` (alarm only). For IED-owned breakers the plant does not re-check the incomer pair | Out-of-phase paralleling of utility and microgrid: equipment damage, fire | Insufficient; the plant-side exclusion named in the spec is not active for IED-owned breakers |
+| 6 | **Blind operator** | IEC 104 man-in-the-middle or rogue master | Telemetry altered, or a second master takes the association; HMI and plant disagree | Wrong switching decisions; hides scenarios 1 to 5 | No integrity protection (no TLS, no IEC 62351) |
+| 7 | **Deny recovery** | GOOSE mute, replay or invalid-quality frames | Lost or invalid peer data withdraws closes: fails safe, but transfers and restoration never complete | Outage outlasting the 17 to 18 minute UPS reserve | Fail-safe design preserves safety, not availability |
+| 8 | **Control of the lab host** | HMI HTTP; field wiring | HMI has no authentication and injects faults, breaker failures, availability; field wiring accepts any client that speaks it; supervisor host (.20) sits on the station bus, root on Linux | Host compromise gives total ground-truth control | Loopback binding and a Host-header check only |
+| 9 | **Reconnaissance and timing** | Modbus reads, MMS browse, IEC 104 interrogation | Unauthenticated read of SOC, fuel, breaker and lockout states lets an attacker time scenarios 1 to 4 for low reserve | Amplifies other scenarios | None |
+| 10 | **Log confusion** | Clock skew on MMS and IEC 104 timestamps | Wrong source times; the lab already has three clock bases (issue 2) | Weakens forensics and attribution | None |
+
+### 13.3 Combined worst cases
+
+- **Silent blackout.** Scenario 2 (forged zone trip), plus 6 (false telemetry), plus 7
+  (blocked restoration): everything trips, the operator sees normal values, nothing restores.
+  Essential load is lost when the UPS is spent, about 18 minutes.
+- **Outage-timed attack.** Wait for or cause a utility outage, then scenario 1: a one-packet
+  reserve drain.
+
+### 13.4 Design issues exposed by this analysis
+
+| # | Issue |
+|---|---|
+| 1 | The outage sequence has no fallback after a mid-sequence BESS trip: it holds instead of letting DG1 energize the dead bus. Any BESS trip in that window stalls recovery, attack or not |
+| 2 | Modbus is bound to the station network (192.168.10.20) beside MMS and GOOSE. The spec wanted a separate equipment network not reachable by default |
+| 3 | No local/remote control authority: real IEDs have a Local/Remote selector; here MMS operations are always accepted |
+| 4 | No maintenance isolation: a remote close with work downstream is a personnel-safety hazard in a real plant |
+| 5 | `pymodbus` is not version-pinned in the install instructions, unlike the hash-pinned lib60870 (supply chain) |
+| 6 | No fuzz, flood or malformed-frame tests on any of the four protocols |
+
+### 13.5 What the model cannot show
+
+Equipment damage, arc flash, voltage or frequency collapse, and protection mal-operation are
+not simulated (section 12.4). Scenarios 4 and 5 end in an alarm or a trip in the model, not
+in the physical harm they would cause in a real plant. The lab can demonstrate the cyber
+cause and the loss of supply, but not the electrical damage.
