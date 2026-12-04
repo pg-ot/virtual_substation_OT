@@ -98,6 +98,8 @@ vendored; lib60870 2.4.1 (GPLv3) is a hash-pinned archive.
   real time (not with IEDs: they force 1x).
 - Measured in the model: with DG1 failed and PV unavailable from 90 % SOC, about 1.6 h of
   essential plus water, 0.4 h essential alone, then about 18 minutes on the UPS.
+- The microgrid itself (topology, control logic, measured behaviour and an accuracy
+  assessment) is described in section 12.
 
 ### 2.4 IED layer (IEC 61850)
 
@@ -225,7 +227,7 @@ Revert to any checkpoint with `git reset --hard <hash>`. Not pushed.
 
 | # | Issue | Impact | Workaround / fix |
 |---|---|---|---|
-| 1 | **Plant `reset` does not reset IED processes.** `Lab.reset` resets only plant and supervisor. IED-local state (BUSPROT latches, muted publishers, dropped subscriptions, clock skew, IEC 104 select state) survives | A facilitator reset mid-exercise leaves attack state in place | Restart the whole server today; needs an explicit "reset IEDs" path |
+| 1 | **Plant `reset` does not clear all IED-process state.** Bus-fault latches do release (the plant raises a hand-reset counter on every reset and the IEDs see it in their field inputs, `plant.py` `zone_resets`, `fieldio.py`). But the test-hook state held inside each IED (muted publisher, dropped subscription, `clock-skew`) and any IEC 104 select state are not touched by `Lab.reset`. *Correction: an earlier version of this row, and my earlier gap assessment, said the BUSPROT latches also survive. That was wrong.* | A facilitator reset mid-exercise leaves hook-induced attack state in place | Restart the IEDs, or send the hooks "off"; needs an explicit "reset IEDs" path |
 | 2 | **Three clock bases.** `plant.events` use simulation time; IED process lines use host arrival time; MMS/IEC 104 stamps use UTC (skewable) | Log-correlation exercises correlate across incompatible clocks | Unify before building that challenge |
 | 3 | Event log capped at 300 entries (`del self.events[:-300]`) | Long sessions lose history | Raise the cap or persist |
 | 4 | **No authentication anywhere** (HMI, MMS, Modbus, IEC 104); HMI mixes operator and instructor controls | Anyone reaching a port can operate | Acceptable only on an isolated lab; separate roles before participant access |
@@ -322,11 +324,201 @@ Independent checks need `MG_BEAN_LIBS`, `MG_TSHARK` and `MG_CAPTURE_DIR`.
 
 ## 11. Recommended next steps
 
-1. Make reset complete (issue 1) and decide the clock basis (issue 2): both are small and
-   silent failures in a CTF are worse than documented limits.
+1. Make reset complete for IED hook state (issue 1) and decide the clock basis (issue 2):
+   both are small and silent failures in a CTF are worse than documented limits.
 2. Obtain the real CEA 2026 document, then map clauses to mechanisms.
 3. Build the per-team instance and participant access path, then scoring and flags, then the
    weakness registry, then challenges.
 4. Decide whether to deepen the electrical model (voltage, frequency, reactive power) or keep
    it illustrative and say so on every interface.
 5. Push the branch once the user is ready; add a soak/stress test before any shared use.
+
+---
+
+## 12. The microgrid: setup, control logic and simulation accuracy
+
+Source of truth: `ratings.py`, `plant.py`, `supervisor.py`. Figures below were read from the
+code and, where stated, measured by running the model at this commit.
+
+### 12.1 Setup
+
+**Topology.** A 415 V, 50 Hz fictional site (the voltage and frequency are stated in the
+spec only; the model has no voltage or frequency variable). Two buses joined by one incomer:
+
+```
+ Utility -- Q1 --+-- Q1-1 -- M2 -- G2 --Q2B--+
+                 +-- Q1-2 -- M1 -- G1 --Q2C--+
+                 +-- Q1-3 -- Transformer -- Q3 --+-- LOAD BUS -- Q3-1 admin, Q3-2 water,
+                                                 |               Q3-3 essential (UPS), Q3-4 facilities,
+                                                 |               Q3-5 workshop
+                                   Q2-1 (incomer)+
+                                                 |
+                                         MICROGRID BUS -- Q2 EV, Q2A PV, Q2B G2, Q2C G1,
+                                                          Q2D BESS, Q2E DG1, NE1 earthing, (Q1A G3: inert)
+```
+
+Q3 and Q2-1 must never both be closed (one bus, two possible sources).
+
+**Normal lineup** (closed): Q1, Q1-1, Q1-2, Q1-3, Q3, Q2A, Q2B, Q2C, Q2D, Q3-1 to Q3-5, NE1.
+Open: Q2-1, Q2E, Q2, Q1A. The load bus runs from the transformer; the microgrid bus runs from
+G1+G2 with PV, and the BESS follows. A `legacy` lineup reproduces the original HTML
+simulator's start state.
+
+| Source | Rating | Notes |
+|---|---|---|
+| Transformer | 40 kW limit | A capacity limit on the load bus, not a source model |
+| G1, G2 (motor-generator sets) | 14 kW each | Exist only while the utility drives M1/M2 |
+| PV | 5 kW | Follows the forming source; curtailed, never forming |
+| BESS | 22 kW continuous, 26.4 kW short term, 44 kWh | SOC ceiling 90 %, black-start minimum 30 %, cut-off 20 %, charge 11 kW, efficiency 0.92 on discharge |
+| DG1 | 30 kW continuous, 33 kW short term, 15 kW largest step, minimum 9 kW | 100 L fuel, 0.3 L/kWh, start 15 s, cooldown 30 s |
+| UPS | 3 kWh, 2 kW recharge | Feeds the essential feeder only |
+
+| Load | Running kW | Pickup factor | Shed order (first = lowest priority) |
+|---|---|---|---|
+| Q3-3 Essential | 10.0 | 1.0 | never shed |
+| Q3-2 Water | 5.0 | 1.5 | 5th |
+| Q3-1 Administration | 7.5 | 1.2 | 4th |
+| Q3-4 Facilities and M3 | 3.0 | 1.5 | 3rd |
+| Q3-5 Workshop | 6.0 | 1.5 | 2nd |
+| Q2 EV charging | 5.0 | 1.0 | 1st |
+
+Total load-bus demand in the normal lineup is 31.5 kW (against the 40 kW transformer limit
+and 28 kW of motor-generator output, which is why the motor-generator sets cannot carry the
+whole load bus).
+
+Timing constants: breaker travel 0.2 s, feedback deadline 2 s, outage confirmation 2 s,
+utility must be healthy 60 s before return, synchronism 2 s, overload trip 10 s above
+continuous or 1 s above short term, bus fault must clear within 1.5 s or it is an alarm.
+
+### 12.2 Control logic
+
+**Grid-forming role.** Exactly one source forms the microgrid bus: `MG` (G1/G2 while the
+utility drives them), `DG1` or `BESS`. Priority in `_update_forming`: motor-generator sets
+win while any is producing; otherwise a connected forming source keeps the role; a following
+inverter takes over from a lost genset; loss of the utility-driven sets with nothing else
+connected leaves the bus dead. The BESS never takes over from the motor-generator sets on its
+own (a documented choice). DG1 and the motor-generator sets are never paralleled.
+
+**Power balance (`_dispatch`, every tick).**
+- BESS forming: PV supplies up to load plus charge demand; the BESS covers the rest.
+- DG1 or MG forming: the BESS charges (up to 11 kW, only while SOC < 90 %) from whatever
+  capacity is left; PV is curtailed so DG1 never runs below 9 kW; the source carries the rest.
+- SOC and UPS energy are integrated every tick; DG1 fuel burns at 0.3 L per kWh; an empty tank
+  fails and trips DG1; SOC at or below 20 % trips Q2D.
+- Overload: output above the forming source's continuous rating for 10 s, or above its
+  short-term rating for 1 s, trips that source's breaker(s).
+
+**Close permissives (`close_block`)**, the rules both the plant and the IEDs implement:
+- Incomers: Q3 needs Q2-1 confirmed open, a healthy transformer path, a dead load bus and
+  connected load within 40 kW. Q2-1 needs Q3 confirmed open, a live microgrid, a dead load
+  bus, NE1 closed, and the pickup rule for every feeder already closed.
+- Sources: dead-bus close needs NE1 closed, no feeder or EV load connected through the bus,
+  and for the BESS SOC at or above 30 %. Live-bus close needs the 2 s synchronism check. DG1
+  and the motor-generator sets exclude each other. G1/G2 need their drive running.
+- Loads: pickup rule (below). On BESS reserve (SOC at or below 30 %) only essential may close.
+- Q1A can never close. NE1 cannot open while the microgrid bus is live.
+
+**Pickup rule.** Closing a load (or energizing several at once) is refused if
+present load plus the sum of running kW times pickup factor exceeds the forming source's
+short-term rating, if present plus running exceeds its continuous rating, or if the pickup
+exceeds the source's largest step (DG1 only: 15 kW).
+
+**Supervisor sequences** (generators, one step per tick, any failed feedback holds the
+sequence; no automatic fallback):
+- *Outage* (starts automatically 2 s after confirmed utility loss with `auto` on): isolate
+  incomers, motor feeders, sources, EV and all feeders and confirm both buses dead; close NE1
+  and start DG1; black-start the bus with the BESS (if SOC is at least 30 %) or wait for DG1
+  (UPS carries essential load meanwhile; hold if neither is available); close Q2-1; restore
+  essential only; admit PV; then wait for DG1, pass the synchronism check, close Q2E and hand
+  DG1 the forming role (if DG1 fails the BESS keeps forming and an alarm is raised). Remaining
+  loads are released by the operator, as in the spec.
+- *Return to utility*: needs 60 s of healthy utility. Close Q1-3, open Q2-1, open feeders,
+  close Q3, restore feeders by priority, open Q2 and Q2E, restart the motor-generator sets
+  through their synchronism check, reconnect BESS and PV, stop DG1.
+- *Transfer* between Q3 and Q2-1: checked for capacity before anything opens, then open one
+  incomer, wait for a dead bus, close the other (open transition).
+- *Shedding*: when output exceeds the forming rating, or the BESS is on reserve, one load is
+  opened at a time in shed order and its feedback awaited.
+
+**Faults and mechanisms.** Bus faults in `load_bus` or `micro_bus` and a transformer fault are
+scripted states. Without BUSPROT the plant trips the zone and locks it out itself; with BUSPROT
+the IED must see it and publish `GCB_ZONE`, otherwise the fault stays uncleared. Lockouts
+reset by hand, only after the fault is cleared and every zone breaker is confirmed open. A
+breaker can be set to a delay, to stick, or to stop in the intermediate position. Motor trips
+open the matching generator breaker; a BESS inverter trip opens Q2D.
+
+### 12.3 Measured behaviour (run at this commit)
+
+Automatic outage from the normal lineup, utility removed at t = 0, `auto` on:
+
+| t (s) | Event |
+|---|---|
+| 2.0 | Loss confirmed, sequence starts |
+| 2.2 to 2.5 | Q3, motor feeders, sources, EV and all feeders confirmed open |
+| 2.9 | Q2D closed: BESS energizes the dead microgrid bus |
+| 3.2 | Q2-1 closed: load bus energized |
+| 3.5 | Q3-3 closed: **essential services restored** |
+| 3.8 | Q2A closed: PV admitted |
+| 17.7 | DG1 running (15 s start) |
+| 17.9 to 18.0 | Q2E closed, DG1 takes the forming role, sequence complete |
+
+At the end: DG1 supplies 9 kW (its minimum), PV is curtailed to 1 kW to hold that floor,
+essential load is 10 kW, essential lost-supply time is 0 s (the UPS bridged the 3.5 s gap and
+is back at 3.0 kWh), BESS idle at 90 % SOC.
+
+Reserve arithmetic, checked by hand against the model: from 90 % SOC, 60 % of 44 kWh is
+26.4 kWh; essential plus water is 15 kW, 16.3 kW from the battery after 0.92 efficiency, so
+about 1.6 h; then 4.4 kWh down to the 20 % cut-off at 10.9 kW is about 0.4 h; then the UPS at
+10 kW for 3 kWh is 18 minutes. These match the README and the `Outage` acceptance tests.
+
+Spec acceptance rows covered by named tests in `test_acceptance.py`: healthy outage
+(`test_sequence_with_healthy_bess_and_dg1`), DG1 start failure holding essential plus water
+(`test_dg1_start_failure_bess_holds_essential_and_water`), low-SOC black start
+(`test_low_bess_dg1_black_start`), pickup rejections (`PickupTable`), dead-bus close with
+feeders connected and with NE1 open (`InterlocksAndFaults`), drive trip opening Q2C
+(`test_drive_trip_opens_generator_breaker`), plus return, transfer, failed-breaker and
+delayed-feedback cases.
+
+### 12.4 Accuracy of the simulated operations
+
+Verdict key: **Faithful** (behaviour matches practice at the level shown), **Plausible**
+(right shape, simplified), **Optimistic** (faster or cleaner than real equipment),
+**Absent** (not modelled).
+
+| Aspect | How it is modelled | Real-world comparison | Verdict |
+|---|---|---|---|
+| Sequence of operations (isolate, earth, energize, restore essential, release load, hand over) | Ordered steps, each waits for confirmed feedback | Matches a standard islanding and black-start procedure | Faithful |
+| Interlocks (never parallel two incomers, no dead-bus close onto connected load, earthing before energizing, no DG1 with MG sets) | Rules in plant and IEDs, tested | Same intent as real mechanical and electrical interlocking | Faithful |
+| Failure handling (stuck breaker, no feedback, source loss, empty tank, low SOC) | Hold, alarm, reserve behaviour, shedding | Right responses; real systems add more alarms and retries | Plausible |
+| Load restoration time | Essential back in 3.5 s | Real BESS black start, breaker closing and UPS transfer take longer (seconds to tens of seconds); spec target was 30 s | **Optimistic** |
+| Breaker operation | Fixed 0.2 s travel, 2 s feedback timeout | Real breakers 50 to 100 ms close/open, with spring charging and anti-pump logic | Plausible |
+| Genset start | 15 s then ready, 30 s cooldown | Typical 8 to 15 s start and several minutes cooldown | Plausible |
+| Genset minimum load | 9 kW floor by curtailing PV | Real wet-stacking guidance is about 30 % load; the floor logic is right | Faithful |
+| BESS energy and limits | 44 kWh, 20 to 90 % window, 22 kW (0.5 C), 0.92 discharge efficiency, lossless charge | Window and C-rate realistic; one-way efficiency is not | Plausible |
+| Pickup and motor starting | Static multiplier per load, step limit for DG1 | Real starting current is a time-varying transient with voltage dip | Plausible (Absent as a transient) |
+| Power balance | Instantaneous active-power balance | Real systems balance frequency and voltage dynamically over cycles to seconds | Absent as dynamics |
+| Voltage, frequency, reactive power, power factor | Not modelled | Central to real microgrid control and to inverter/genset sharing | **Absent** |
+| Synchronism | One 2 s timer for every source | Real check of voltage, phase angle, slip | Absent |
+| Protection | Flat overload timers; faults are scripted; no coordination, no fault current, no breaker-failure | Real protection is current- and time-graded | **Absent** |
+| Earthing | NE1 contactor with rules; no utility-side arrangement | Earthing in islanded and grid modes needs a study | Plausible for teaching, not for engineering |
+| PV behaviour | Follows the forming source, curtailed to keep DG1 at floor and BESS under 90 % | Right logic; no ROCOF/anti-islanding trip, no irradiance variation | Plausible |
+| Fuel and energy accounting | Linear 0.3 L/kWh; UPS energy has no conversion loss | Fuel use per kWh rises at low load; UPS has losses | Plausible |
+| Determinism | Fixed 0.1 s tick, repeatable, up to 600x without IEDs | Real systems are non-deterministic | Intentional (good for exercises) |
+
+**Overall.** Switching logic, interlocks, sequencing and energy bookkeeping are credible and
+well tested for a training model. The continuous electrical behaviour (voltage, frequency,
+reactive power, protection grading, starting transients) is not simulated at all, so the model
+can show what operations happen and in what order, but not how well the electrical system
+would ride through them. Timing is optimistic. Treat every number as illustrative; none is
+equipment data, and none should be used as engineering evidence.
+
+### 12.5 What this implies for exercises
+
+- Safe to teach: sequence of operations, what each interlock prevents, why earthing and
+  dead-bus checks exist, reserve and shedding decisions, and what a forged or missing message
+  does to an interlock.
+- Do not teach from it: protection settings, fault levels, frequency or voltage excursions,
+  inverter control behaviour, or realistic restoration times.
+- Any challenge that depends on timing (for example "block a transfer for 30 s") must account
+  for the 3.5 s optimistic restoration and for `auto` recovery, which can undo an outage
+  before the participant acts; scenarios should set `auto=False` or exploit it deliberately.
