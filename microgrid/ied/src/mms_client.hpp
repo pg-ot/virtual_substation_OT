@@ -4,10 +4,73 @@
 #include "bays.hpp"
 #include "common.hpp"
 #include <atomic>
+#include <condition_variable>
 #include <memory>
 #include "iec61850_client.h"
 
 namespace mg {
+
+inline std::string addCause(int value)
+{
+    switch (value) {
+    case ADD_CAUSE_BLOCKED_BY_INTERLOCKING: return "blocked by interlock";
+    case ADD_CAUSE_COMMAND_ALREADY_IN_EXECUTION: return "command already in execution";
+    case ADD_CAUSE_BLOCKED_BY_PROCESS: return "blocked by process";
+    case ADD_CAUSE_TIME_LIMIT_OVER: return "no position feedback";
+    case ADD_CAUSE_OBJECT_NOT_SELECTED: return "object not selected";
+    case ADD_CAUSE_OBJECT_ALREADY_SELECTED: return "object already selected";
+    default: return "additional cause " + std::to_string(value);
+    }
+}
+
+struct ControlTermination {
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool done = false;
+    int error = 0;
+    int cause = 0;
+};
+
+inline void onControlTermination(void* context, ControlObjectClient control)
+{
+    auto& result = *static_cast<ControlTermination*>(context);
+    const auto last = ControlObjectClient_getLastApplError(control);
+    std::lock_guard<std::mutex> lock(result.mutex);
+    result.done = true;
+    result.error = last.error;
+    result.cause = last.addCause;
+    result.changed.notify_all();
+}
+
+// Select-with-value then operate a CSWI<N>.Pos control over MMS, blocking for the
+// command termination. origin/originCategory are carried in the MMS Oper.origin
+// field (IEC 61850-7-2 originator category). Returns an empty string on success,
+// or a short failure reason.
+inline std::string selectOperate(IedConnection connection, const std::string& reference, bool close,
+    const char* origin, int originCategory, int timeoutSeconds = 6)
+{
+    auto control = ControlObjectClient_create(reference.c_str(), connection);
+    if (!control) return "control object unavailable";
+    ControlTermination result;
+    ControlObjectClient_setCommandTerminationHandler(control, onControlTermination, &result);
+    ControlObjectClient_setOrigin(control, origin, originCategory);
+    auto value = MmsValue_newBoolean(close);
+    const bool sent = ControlObjectClient_selectWithValue(control, value) && ControlObjectClient_operate(control, value, 0);
+    MmsValue_delete(value);
+    if (!sent) {
+        const int cause = ControlObjectClient_getLastApplError(control).addCause;
+        ControlObjectClient_destroy(control);
+        return addCause(cause);
+    }
+    std::string text = "no command termination";
+    {
+        std::unique_lock<std::mutex> lock(result.mutex);
+        if (result.changed.wait_for(lock, std::chrono::seconds(timeoutSeconds), [&] { return result.done; }))
+            text = result.error == 0 && result.cause == ADD_CAUSE_UNKNOWN ? "" : addCause(result.cause);
+    }
+    ControlObjectClient_destroy(control);
+    return text;
+}
 
 struct Server {
     std::string name;

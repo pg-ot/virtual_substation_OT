@@ -8,6 +8,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * libIEC61850. Prints "CHECK name PASS|FAIL detail" lines.
  *
  * Arguments: host port iedName switchToOperate("CSWI2") blockedControl("CSWI1" or "-")
+ *            [clock]   optional 6th argument: report XCBR1.Pos.t's delta from wall
+ *                      clock, for the clock-skew test hook (log-correlation exercise)
  */
 public class BeanCheck {
   static boolean failed;
@@ -75,6 +77,13 @@ public class BeanCheck {
       check("ctl-model", ctlModel.equals("4"), "ctlModel=" + ctlModel);
       association.updateDataSets();
 
+      if (args.length > 5 && args[5].equals("clock")) {
+        BdaTimestamp timestamp = (BdaTimestamp) model.findModelNode(ied + "LD0/XCBR1.Pos.t", Fc.ST);
+        association.getDataValues(timestamp);
+        long deltaMs = timestamp.getInstant().toEpochMilli() - System.currentTimeMillis();
+        check("clock-skew", true, "delta_ms=" + deltaMs);
+      }
+
       Brcb brcb = model.getBrcb(ied + "LD0/LLN0.brcbStatus02");
       check("brcb-present", brcb != null, "brcbStatus02");
       if (brcb != null) {
@@ -103,7 +112,8 @@ public class BeanCheck {
       check("operate-without-select-refused",
           directRefused && text(association, model, statusRef, Fc.ST).equals(initial), "position stayed " + initial);
 
-      if (!operable.equals("-") && ied.equals("TRANSFORMER")) {
+      boolean clockOnly = args.length > 5 && args[5].equals("clock");
+      if (!operable.equals("-") && ied.equals("TRANSFORMER") && !clockOnly) {
         int before = reports.size();
         String error = selectOperate(association, node, false);
         Thread.sleep(1500);

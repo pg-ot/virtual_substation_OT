@@ -180,6 +180,13 @@ public:
     void testHook(const std::vector<std::string>& parts)
     {
         if (parts.size() != 2) return;
+        if (parts[0] == "clock-skew") {
+            clockSkewMs_ = std::strtoll(parts[1].c_str(), nullptr, 10);
+            forceRepublish_ = true;     // the skew alone doesn't change any value, so nothing
+                                        // would otherwise republish the "t" that carries it
+            mg::say("HOOK clock-skew " + parts[1]);
+            return;
+        }
         const bool on = parts[1] == "on";
         std::lock_guard<std::mutex> lock(mutex_);
         if (parts[0] == "drop-peer") {
@@ -245,6 +252,14 @@ private:
     }
 
     bool is(const char* name) const { return std::string(bay_.name) == name; }
+
+    // A deliberately wrong clock, injected via --test-hooks for the log-correlation
+    // exercise. Shows up only in this IED's reported point timestamps (MMS and, via
+    // the gateway, IEC 104); GOOSE's own timing is unaffected.
+    uint64_t skewedTimeMs() const
+    {
+        return static_cast<uint64_t>(static_cast<int64_t>(Hal_getTimeInMs()) + clockSkewMs_.load());
+    }
 
     bool peerValid(const std::string& name) const
     {
@@ -537,7 +552,7 @@ private:
 
     void setBool(DataObject* point, bool value, bool good)
     {
-        const auto now = Hal_getTimeInMs();
+        const auto now = skewedTimeMs();
         auto status = attribute(point, "stVal");
         auto quality = attribute(point, "q");
         const Quality flags = good ? QUALITY_VALIDITY_GOOD : QUALITY_VALIDITY_INVALID;
@@ -556,7 +571,7 @@ private:
         const int packed = value * 2 + (good ? 1 : 0);
         if (last.first && last.second == packed) return;
         last = {true, packed};
-        IedServer_updateUTCTimeAttributeValue(server_, attribute(point, "t"), Hal_getTimeInMs());
+        IedServer_updateUTCTimeAttributeValue(server_, attribute(point, "t"), skewedTimeMs());
         IedServer_updateQuality(server_, attribute(point, "q"), good ? QUALITY_VALIDITY_GOOD : QUALITY_VALIDITY_INVALID);
         IedServer_updateDbposValue(server_, attribute(point, "stVal"), static_cast<Dbpos>(value));
     }
@@ -576,6 +591,7 @@ private:
             latched[1] = latched_[1];
         }
         const bool fresh = inputs.fresh();
+        if (forceRepublish_.exchange(false)) last_.clear();   // safe: publishModel runs on one thread
         IedServer_lockDataModel(server_);
         for (int i = 0; i < count_; ++i) {
             const int position = fresh ? inputs.position[i] : DBPOS_BAD_STATE;
@@ -628,6 +644,8 @@ private:
     bool dropPeer_ = false;
     bool mute_ = false;
     bool goose_ = false;
+    std::atomic<long long> clockSkewMs_{0};
+    std::atomic<bool> forceRepublish_{false};
 };
 
 void runField(Ied& ied, const std::string& name, const std::string& host, int port)

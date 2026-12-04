@@ -40,7 +40,7 @@ class IndependentMmsClient(unittest.TestCase):
     def setUp(self):
         self.service = Service("normal", 1.0)
         self.service.lab.supervisor.auto = False
-        self.service.attach_ieds(bin_dir=os.environ.get("MG_IED_BIN", str(DEFAULT_BIN)))
+        self.service.attach_ieds(bin_dir=os.environ.get("MG_IED_BIN", str(DEFAULT_BIN)), test_hooks=True)
         clock = threading.Thread(target=self.service.clock, daemon=True)
         clock.start()
 
@@ -114,6 +114,20 @@ class IndependentMmsClient(unittest.TestCase):
     def test_micro_incomer_ied_refuses_interlocked_close(self):
         # Q3 is closed in the normal lineup, so Q2-1 must be refused.
         self.run_client("MICRO_IN", "CSWI2", "CSWI1")
+
+    def test_clock_skew_hook_is_visible_in_the_reported_timestamp(self):
+        # The log-correlation exercise: inject a wrong clock on one IED and confirm it
+        # actually reaches a timestamp an independent client reads over MMS.
+        self.service.station.ieds["TRANSFORMER"].send("clock-skew 20000")
+        time.sleep(1)
+        result = subprocess.run(
+            ["java", "-cp", self.classpath + os.pathsep + self.directory.name, "BeanCheck",
+             *self.service.station.mms["TRANSFORMER"][:1], str(self.service.station.mms["TRANSFORMER"][1]),
+             "TRANSFORMER", "CSWI2", "-", "clock"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        line = next(l for l in result.stdout.splitlines() if "clock-skew" in l)
+        delta = int(line.split("delta_ms=")[1])
+        self.assertGreater(delta, 15000, f"skew not reflected in the reported timestamp: {line}")
 
 
 @unittest.skipUnless(TSHARK and CAPTURES, "set MG_TSHARK and MG_CAPTURE_DIR")

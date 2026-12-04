@@ -129,7 +129,15 @@ class Process:
 class Station:
     """Owns field wiring, IED processes, the observer and the supervisor's MMS client."""
 
-    def __init__(self, plant, lock, bin_dir=DEFAULT_BIN, wiring=None, test_hooks=False, iec104=False):
+    def __init__(self, plant, lock, bin_dir=DEFAULT_BIN, wiring=None, test_hooks=False, iec104=False,
+                 iec104_policy="visibility"):
+        """iec104_policy (only meaningful with iec104=True): "visibility" refuses every
+        remote command but keeps telemetry live (the default); "accept" forwards a
+        select-then-operate to the owning IED, as an authorised client would see;
+        "disabled" never opens the IEC 104 listener at all, so monitoring is also lost.
+        """
+        if iec104_policy not in ("visibility", "accept", "disabled"):
+            raise ValueError("iec104_policy must be visibility, accept or disabled")
         self.plant, self.lock = plant, lock
         wiring = wiring or Loopback()
         self.mode = wiring.mode
@@ -154,10 +162,11 @@ class Station:
         self.adapter = Process([programs["mg-adapter"], *servers], self._adapter_line)
         self.points = {}             # IOA -> (value, good), as the control centre received it
         self.gateway = self.centre = None
+        self.iec104_policy = iec104_policy if iec104 else None
         if iec104:
             gateway, listen, centre, port = wiring.iec104()
             self.gateway = Process([*gateway, programs["mg-gateway104"], "--bind", listen,
-                                    "--port", str(port), *servers])
+                                    "--port", str(port), "--policy", iec104_policy, *servers])
             self.centre = Process([*centre, programs["mg-control104"], f"{listen}:{port}"], self._centre_line)
         with lock:
             plant.remote = self
@@ -228,4 +237,4 @@ class Station:
     def snapshot(self):
         return {"mode": self.mode, "ieds": {n: dict(r, field=n in self.field.connected)
                                             for n, r in self.reports.items()},
-                "iec104": self.centre_view() if self.centre else None}
+                "iec104": self.centre_view() if self.centre else None, "iec104Policy": self.iec104_policy}

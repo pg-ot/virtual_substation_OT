@@ -28,13 +28,14 @@ BUILT = os.path.isdir(BIN)
 @unittest.skipUnless(BUILT, "build the IEDs first (see microgrid/README.md)")
 class BayIeds(unittest.TestCase):
     IEC104 = False
+    IEC104_POLICY = "visibility"
 
     def setUp(self):
         self.service = Service("normal", 1.0)
         self.lab, self.plant, self.lock = self.service.lab, self.service.lab.plant, self.service.lock
         self.lab.supervisor.auto = False
         self.service.attach_ieds(bin_dir=BIN, wiring=Netns() if NETNS else None, test_hooks=True,
-                                 iec104=self.IEC104)
+                                 iec104=self.IEC104, iec104_policy=self.IEC104_POLICY)
         self.station = self.service.station
         self.clock = threading.Thread(target=self.service.clock, daemon=True)
         self.clock.start()
@@ -458,6 +459,7 @@ class BayIeds(unittest.TestCase):
                      "build the IEC 104 gateway (needs the lib60870 archive)")
 class Telecontrol(unittest.TestCase):
     IEC104 = True
+    IEC104_POLICY = "visibility"
     setUp, stop, healthy, wait, request, operate, shed = (
         BayIeds.setUp, BayIeds.stop, BayIeds.healthy, BayIeds.wait, BayIeds.request, BayIeds.operate, BayIeds.shed)
 
@@ -511,6 +513,62 @@ class Telecontrol(unittest.TestCase):
         self.sees(Q3="closed", Q2_1="open")
         self.station.ieds["TRANSFORMER"].stop()
         self.sees(Q3="invalid", Q2_1="open")
+
+
+@unittest.skipUnless(BUILT and os.path.exists(os.path.join(BIN, "mg-gateway104" + (".exe" if os.name == "nt" else ""))),
+                     "build the IEC 104 gateway (needs the lib60870 archive)")
+class TelecontrolAccept(unittest.TestCase):
+    """Round 1 of the CEA red-team exercise: --iec104-policy accept."""
+    IEC104 = True
+    IEC104_POLICY = "accept"
+    setUp, stop, healthy, wait, request, operate, shed = (
+        BayIeds.setUp, BayIeds.stop, BayIeds.healthy, BayIeds.wait, BayIeds.request, BayIeds.operate, BayIeds.shed)
+
+    def test_authorised_remote_operate_closes_the_real_breaker(self):
+        self.operate("Q3-1", False)
+        self.operate("Q3-5", False)
+        self.wait(lambda: self.plant.is_closed("Q3") and not self.plant.is_closed("Q2-1"), 5, "wrong starting lineup")
+        since = time.monotonic()
+        self.station.centre.send("dselect 100 0")        # IOA 100 = TRANSFORMER switch 1 (Q3), open
+        self.wait(lambda: any(l.startswith("REPLY type=46") and l.endswith("negative=0")
+                              for l in self.station.centre.text(since)), 5, "select refused")
+        self.station.centre.send("doperate 100 0")
+        self.wait(lambda: not self.plant.is_closed("Q3"), 8, "Q3 did not open")
+        self.wait(lambda: "REMOTE OPERATE confirmed" in self.station.gateway.text(since), 5,
+                  "gateway never confirmed the command termination")
+
+    def test_interlock_still_applies_to_a_remote_operate(self):
+        # Q2-1 is open in the normal lineup, so closing it is refused by the owning
+        # IED's own interlock even though the policy allows remote operate.
+        since = time.monotonic()
+        self.station.centre.send("dselect 200 1")        # IOA 200 = MICRO_IN switch 1 (Q2-1), close
+        self.station.centre.send("doperate 200 1")
+        self.wait(lambda: any("REMOTE OPERATE failed" in l for l in self.station.gateway.text(since)), 5,
+                  "remote operate was not rejected")
+        self.assertFalse(self.plant.is_closed("Q2-1"))
+
+
+@unittest.skipUnless(NETNS, "needs the virtual station network (netlab.sh test)")
+class EnterpriseSegment(unittest.TestCase):
+    """Round 3: the enterprise probe namespace reaches the gateway, never the station bus.
+
+    Needs an mg-enterprise namespace on the supervisory bridge only (netlab.up() without
+    --flat, which is what "netlab.sh test" itself already brought up).
+    """
+    IEC104 = True
+    IEC104_POLICY = "visibility"
+    setUp, stop, healthy, wait = BayIeds.setUp, BayIeds.stop, BayIeds.healthy, BayIeds.wait
+
+    def connect(self, address, port):
+        result = subprocess.run(
+            ["ip", "netns", "exec", "mg-enterprise", "nc", "-z", "-w", "2", address, str(port)],
+            capture_output=True, text=True)
+        return result.returncode == 0
+
+    def test_enterprise_reaches_only_the_supervisory_gateway(self):
+        self.assertTrue(shutil.which("nc"), "nc (netcat) is required for this probe")
+        self.assertTrue(self.connect("192.168.20.30", 2404), "the approved telemetry path should be reachable")
+        self.assertFalse(self.connect("192.168.10.13", 102), "the station network must not be reachable directly")
 
 
 if __name__ == "__main__":

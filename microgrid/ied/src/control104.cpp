@@ -1,6 +1,9 @@
 // Control centre: an IEC 60870-5-104 controlling station that connects, starts
 // data transfer, interrogates and prints what it receives.
-//   stdin : gi | command <ioa> <0|1> | quit
+//   stdin : gi | command <ioa> <0|1> | dselect <ioa> <0|1> | doperate <ioa> <0|1> | quit
+//           command sends a single command (always refused: the switches are double
+//           point). dselect/doperate send the select-before-operate double command a
+//           switch position expects, for the remote-operate policy challenges.
 //   stdout: CONNECTED | DISCONNECTED | POINT ioa=.. value=.. good=.. cause=.. | REPLY type=.. cause=.. negative=..
 #include "common.hpp"
 #include <atomic>
@@ -82,6 +85,13 @@ int main(int argc, char** argv)
             } else if (parts[0] == "command" && parts.size() == 3) {
                 auto command = reinterpret_cast<InformationObject>(
                     SingleCommand_create(nullptr, std::atoi(parts[1].c_str()), parts[2] == "1", false, 0));
+                CS104_Connection_sendProcessCommandEx(connection, CS101_COT_ACTIVATION, 1, command);
+                InformationObject_destroy(command);
+            } else if ((parts[0] == "dselect" || parts[0] == "doperate") && parts.size() == 3) {
+                const int ioa = std::atoi(parts[1].c_str());
+                const int state = parts[2] == "1" ? 2 : 1;        // Dbpos: 2 close/on, 1 open/off
+                auto command = reinterpret_cast<InformationObject>(
+                    DoubleCommand_create(nullptr, ioa, state, parts[0] == "dselect", 0));
                 CS104_Connection_sendProcessCommandEx(connection, CS101_COT_ACTIVATION, 1, command);
                 InformationObject_destroy(command);
             }

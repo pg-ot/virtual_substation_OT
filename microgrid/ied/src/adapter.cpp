@@ -2,25 +2,11 @@
 //   in : OP <id> <ied> <1|2> <0|1>        select-before-operate switch 1 or 2
 //   out: UP <ied> | DOWN <ied> | RPT <ied> key=value ... | RES <id> ok|fail <text>
 #include "mms_client.hpp"
-#include <condition_variable>
 #include <iostream>
 
 namespace {
 
 using mg::Server;
-
-std::string addCause(int value)
-{
-    switch (value) {
-    case ADD_CAUSE_BLOCKED_BY_INTERLOCKING: return "blocked by interlock";
-    case ADD_CAUSE_COMMAND_ALREADY_IN_EXECUTION: return "command already in execution";
-    case ADD_CAUSE_BLOCKED_BY_PROCESS: return "blocked by process";
-    case ADD_CAUSE_TIME_LIMIT_OVER: return "no position feedback";
-    case ADD_CAUSE_OBJECT_NOT_SELECTED: return "object not selected";
-    case ADD_CAUSE_OBJECT_ALREADY_SELECTED: return "object already selected";
-    default: return "additional cause " + std::to_string(value);
-    }
-}
 
 void onReport(void* context, ClientReport report)
 {
@@ -37,51 +23,13 @@ void onReport(void* context, ClientReport report)
     mg::say(line);
 }
 
-struct Termination {
-    std::mutex mutex;
-    std::condition_variable changed;
-    bool done = false;
-    int error = 0;
-    int cause = 0;
-};
-
-void onTermination(void* context, ControlObjectClient control)
-{
-    auto& result = *static_cast<Termination*>(context);
-    const auto last = ControlObjectClient_getLastApplError(control);
-    std::lock_guard<std::mutex> lock(result.mutex);
-    result.done = true;
-    result.error = last.error;
-    result.cause = last.addCause;
-    result.changed.notify_all();
-}
-
 void operate(Server& server, std::string id, std::string index, bool close)
 {
     const auto reply = [&](const std::string& text) { mg::say("RES " + id + ' ' + text); };
     if (!server.up) return reply("fail IED not connected");
     const std::string reference = server.name + "LD0/CSWI" + index + ".Pos";
-    auto control = ControlObjectClient_create(reference.c_str(), server.connection);
-    if (!control) return reply("fail control object unavailable");
-    auto result = std::make_shared<Termination>();
-    ControlObjectClient_setCommandTerminationHandler(control, onTermination, result.get());
-    ControlObjectClient_setOrigin(control, "supervisor", 2);
-    auto value = MmsValue_newBoolean(close);
-    bool sent = ControlObjectClient_selectWithValue(control, value) && ControlObjectClient_operate(control, value, 0);
-    MmsValue_delete(value);
-    if (!sent) {
-        const int cause = ControlObjectClient_getLastApplError(control).addCause;
-        ControlObjectClient_destroy(control);
-        return reply("fail " + addCause(cause));
-    }
-    std::string text = "fail no command termination";
-    {
-        std::unique_lock<std::mutex> lock(result->mutex);
-        if (result->changed.wait_for(lock, std::chrono::seconds(6), [&] { return result->done; }))
-            text = result->error == 0 && result->cause == ADD_CAUSE_UNKNOWN ? "ok" : "fail " + addCause(result->cause);
-    }
-    ControlObjectClient_destroy(control);
-    reply(text);
+    const auto failure = mg::selectOperate(server.connection, reference, close, "supervisor", 2);
+    reply(failure.empty() ? "ok" : "fail " + failure);
 }
 
 }

@@ -149,7 +149,9 @@ def main(argv=None):
     parser.add_argument("--ieds", choices=("none", "bench", "netns"), default="none",
                         help="run the bay IEDs; 'bench' peer link is not GOOSE, 'netns' needs netlab")
     parser.add_argument("--iec104", action="store_true",
-                        help="also run the monitoring-only IEC 104 gateway and control centre (needs --ieds)")
+                        help="also run the IEC 104 gateway and control centre (needs --ieds)")
+    parser.add_argument("--iec104-policy", choices=("visibility", "accept", "disabled"), default="visibility",
+                        help="remote command policy: refuse-and-record (default), forward, or no listener at all")
     args = parser.parse_args(argv)
     service = Service(args.lineup, args.speed)
     if args.ieds != "none":
@@ -158,7 +160,7 @@ def main(argv=None):
             from .netlab import Netns
             wiring = Netns()
         try:
-            service.attach_ieds(wiring=wiring, iec104=args.iec104)
+            service.attach_ieds(wiring=wiring, iec104=args.iec104, iec104_policy=args.iec104_policy)
         except OSError as error:
             parser.error(str(error))
     threading.Thread(target=service.clock, daemon=True).start()

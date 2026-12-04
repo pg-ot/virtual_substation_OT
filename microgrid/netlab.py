@@ -1,6 +1,7 @@
 """Virtual station network on Linux: one network namespace, MAC and IP per device.
 
-    sudo python3 -m microgrid.netlab up | down | serve [--port 8095] | record [--out DIR]
+    sudo python3 -m microgrid.netlab up [--flat] | down | serve [--port 8095] [--flat]
+                                        [--iec104-policy visibility|accept|disabled] | record [--out DIR]
 
 Needs root. It creates only its own bridges, veth pairs and namespaces (all named
 mg*), adds no routes to other networks and removes them again.
@@ -8,6 +9,16 @@ mg*), adds no routes to other networks and removes them again.
     station      mgbr-sta  192.168.10.0/24  MMS and GOOSE; supervisor and HMI at .20
     supervisory  mgbr-up   192.168.20.0/24  IEC 104 only; the host has no address here
     field        mgbr-fld  192.168.30.0/24  private field wiring to the plant at .1
+    enterprise   —         no address of its own  a network namespace with no process in
+                            it, for a red team to probe reachability from. It always has
+                            an interface on the supervisory network (it can reach the IEC
+                            104 gateway, the one approved path). --flat also wires it onto
+                            the station network, as if the station and supervisory
+                            networks had never been separated -- for the segmentation
+                            challenge, run the same probe with and without --flat:
+
+        sudo ip netns exec mg-enterprise nc -zv 192.168.20.30 2404    # always reaches it
+        sudo ip netns exec mg-enterprise nc -zv 192.168.10.13 102     # only reaches it with --flat
 """
 import argparse
 import os
@@ -23,11 +34,13 @@ NETWORKS = {"sta": ("mgbr-sta", "192.168.10", 20), "up": ("mgbr-up", "192.168.20
             "fld": ("mgbr-fld", "192.168.30", 1)}
 ADDRESS = {"UTILITY": 11, "MOTOR": 12, "TRANSFORMER": 13, "MICRO_IN": 14, "BESS": 15, "DER": 16, "GENSET": 17,
            "FLEX": 18, "ESSENTIAL": 19, "FACILITIES": 21, "BUSPROT": 22,      # .20 is the supervisor
-           "GATEWAY": 30, "CENTRE": 40}
-# device -> interfaces inside its namespace
+           "GATEWAY": 30, "CENTRE": 40, "ENTERPRISE": 50}
+# device -> interfaces inside its namespace. ENTERPRISE's station-side interface is
+# added by up() only when flat=True.
 INTERFACES = {**{name: (("eth0", "sta"), ("eth1", "fld")) for name in BAYS},
               "GATEWAY": (("eth0", "sta"), ("eth1", "up")),
-              "CENTRE": (("eth0", "up"),)}
+              "CENTRE": (("eth0", "up"),),
+              "ENTERPRISE": (("eth0", "up"),)}
 MMS_PORT, IEC104_PORT = 102, 2404
 
 
@@ -62,7 +75,7 @@ def down():
         run("ip", "link", "del", bridge, check=False)
 
 
-def up():
+def up(flat=False):
     down()
     for bridge, prefix, host in NETWORKS.values():
         run("ip", "link", "add", bridge, "type", "bridge")
@@ -72,6 +85,8 @@ def up():
             run("ip", "addr", "add", f"{prefix}.{host}/24", "dev", bridge)
         run("ip", "link", "set", bridge, "up")
     for device, interfaces in INTERFACES.items():
+        if device == "ENTERPRISE" and flat:
+            interfaces = interfaces + (("eth1", "sta"),)
         space = namespace(device)
         run("ip", "netns", "add", space)
         run("ip", "netns", "exec", space, "sysctl", "-qw", "net.ipv6.conf.default.disable_ipv6=1", check=False)
@@ -135,21 +150,25 @@ def main():
     parser.add_argument("action", choices=("up", "down", "serve", "record"))
     parser.add_argument("--port", type=int, default=8095)
     parser.add_argument("--out", type=Path, default=Path("build/captures"))
+    parser.add_argument("--flat", action="store_true",
+                        help="up/serve: also wire ENTERPRISE onto the station network, as if unsegmented")
+    parser.add_argument("--iec104-policy", choices=("visibility", "accept", "disabled"), default="visibility",
+                        help="serve: remote command policy for the segmentation/authority challenges")
     args = parser.parse_args()
     require_root()
     sys.dont_write_bytecode = True
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     if args.action == "up":
-        up()
+        up(flat=args.flat)
     elif args.action == "down":
         down()
     elif args.action == "record":
         record(args.out)
     else:
         from .server import main as serve
-        up()
+        up(flat=args.flat)
         try:
-            serve(["--ieds", "netns", "--iec104", "--port", str(args.port)])
+            serve(["--ieds", "netns", "--iec104", "--iec104-policy", args.iec104_policy, "--port", str(args.port)])
         finally:
             down()
 

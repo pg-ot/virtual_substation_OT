@@ -97,6 +97,29 @@ internal to that Linux host; other computers cannot reach these addresses.
 Tested on Ubuntu 22.04 under WSL2. Not tested: separate hosts or containers, a physical
 switch, VLAN priority handling, timing under load.
 
+### Enterprise segment and segmentation probe
+
+An extra network namespace, `mg-enterprise` (`192.168.20.50`), has no IED or process in
+it: it stands in for a workstation outside OT, for a red team to probe reachability from.
+It is always wired onto the supervisory network only, so it can reach the IEC 104 gateway
+but nothing else:
+
+```bash
+sudo ip netns exec mg-enterprise nc -zv 192.168.20.30 2404   # reaches it: the one approved path
+sudo ip netns exec mg-enterprise nc -zv 192.168.10.13 102    # refused: no interface onto the station network
+```
+
+`up`/`serve` take `--flat`, which also wires it onto the station network, as if the two
+had never been segmented -- run the same probe with and without `--flat` to show the
+difference:
+
+```bash
+sh microgrid/ied/netlab.sh serve --flat
+```
+
+`netlab.sh test`/`record` always run segmented (no `--flat`); the enterprise probe is
+exercised automatically by `microgrid.tests.test_ieds.EnterpriseSegment`.
+
 ### Windows, bench link
 
 ```powershell
@@ -127,6 +150,7 @@ Run on 4 December 2026 with tools that share no code with the lab:
 | MMS dissection of the two incomer IED associations | tshark 4.4.8 | No malformed or error items |
 | Station network recording: MMS on port 102 from 11 IEDs, GOOSE from eight publishers, no field traffic | tshark 4.4.8 | No malformed or error items |
 | Supervisory network recording: IEC 104 between gateway and control centre | tshark 4.4.8 | No malformed or error items |
+| Clock-skew test hook: an injected offset appears in the reported `t` over MMS | iec61850bean 1.9.0, bench link | Measured delta matched the commanded skew |
 
 ```powershell
 $env:MG_BEAN_LIBS = "<folder with the iec61850bean jars>"
@@ -200,7 +224,10 @@ python microgrid/ied/scl/generate.py
 - Feeder, motor, source and transformer protection trips act directly on the breaker and
   need no IED or station link. Bus faults are the exception, below.
 - MMS has no authentication. IEDs bind to loopback unless `--bind` says otherwise.
-- `--test-hooks` lets the test suite mute a publisher or drop a subscription.
+- `--test-hooks` lets the test suite (or a facilitator, via each IED's stdin) mute a
+  publisher, drop a subscription, or set a wrong clock (`clock-skew <signed ms>`). The
+  skew shows up only in that IED's own reported point timestamps over MMS and, via the
+  gateway, IEC 104 -- never in GOOSE, which times itself independently.
 
 ### Bus protection
 
@@ -227,7 +254,7 @@ The 11 IEDs listen on `127.0.0.2` to `127.0.0.12`, port 102. On Windows another 
 addresses; stop it while the lab runs and start it again afterwards. On Linux, ports below
 1024 need privilege. `MG_MMS_PORT` selects another port for development.
 
-### IEC 104 (monitoring only)
+### IEC 104
 
 Needs lib60870 2.4.1 (GPLv3) as `containers/deps/archives/lib60870-2.4.1.tar.gz`, the
 archive and SHA-256 named in `containers/deps/prepare.cmake`. Build target `mg-all`.
@@ -237,8 +264,18 @@ python -m microgrid.server --ieds bench --iec104
 ```
 
 The gateway reads the IEDs over MMS and serves port 2404; a control centre process
-connects, starts data transfer and interrogates. Every command gets a negative
-confirmation. Common address 1. The address is a base per IED plus an offset.
+connects, starts data transfer and interrogates. Monitoring is always live. What a
+remote double-command (open/close a switch) does is set by `--iec104-policy`
+(`python -m microgrid.server`) or `--iec104-policy` (`netlab.sh`/`netlab.py serve`),
+default `visibility`:
+
+| Policy | A remote open/close request | Monitoring |
+|---|---|---|
+| `visibility` (default) | Refused and recorded (`REFUSED type ...`) | Live |
+| `accept` | Forwarded as a real select-then-operate over MMS to the owning IED, exactly as an authorised local client would see it; the IED's own interlocks still apply | Live |
+| `disabled` | The listener never opens at all, so a remote master cannot even connect | Unavailable |
+
+Common address 1. The address is a base per IED plus an offset.
 
 Bases: TRANSFORMER 100, MICRO_IN 200, UTILITY 300, MOTOR 400, BESS 500, DER 600,
 GENSET 700, FLEX 800, ESSENTIAL 900, FACILITIES 1000, BUSPROT 1100.
@@ -308,6 +345,23 @@ These are not settled by the specification; change them if you want something el
 - A breaker that fails to open on a fault raises an alarm only. No breaker-failure backup.
 - Without `--ieds`, all interlocks are evaluated in the plant.
 - Transformer and bus faults are scripted states.
+
+## Red-team / blue-team mechanics
+
+Built to run the same scripted event twice, once with a control absent and once present,
+per `docs/microgrid/build-spec-v0.2.md`'s philosophy. None of these claim to follow any
+specific published guideline; they exercise generic themes (authentication, segmentation,
+log correlation) that such guidelines typically cover.
+
+| Mechanism | Absent | Present |
+|---|---|---|
+| `--iec104-policy` | `accept`: any remote master can open/close a switch | `visibility` (default) refuses and records it; `disabled` closes the listener entirely |
+| `--flat` (enterprise segment) | wires the enterprise probe onto the station network too | segmented (default): it reaches only the IEC 104 gateway |
+| `clock-skew` test hook | — | a wrong, signed-millisecond offset on one IED's own reported timestamps, for a log-correlation exercise; visible over MMS and IEC 104, never in GOOSE |
+
+Bus protection (`BUSPROT`) and the incomer interlock (Q3/Q2-1 mutual exclusion) are
+always present; run a scenario with and without the IED started at all for that
+comparison instead of a flag.
 
 ## Measured in the model
 
