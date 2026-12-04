@@ -2,6 +2,7 @@
 
     python -m microgrid.server [--port 8095] [--lineup normal] [--speed 1]
     python -m microgrid.server --ieds bench
+    python -m microgrid.server --modbus       (BESS/DER/GENSET as Modbus TCP, needs pymodbus)
     sh microgrid/ied/netlab.sh serve          (Linux: virtual station network, real GOOSE)
 
 Binds to loopback. There is no authentication: operator and scenario requests
@@ -28,6 +29,7 @@ class Service:
         self.speed = speed
         self.running = True
         self.station = None
+        self.modbus = None
 
     def attach_ieds(self, **options):
         """Hand TRANSFORMER and MICRO_IN bays to real IED processes (real time only)."""
@@ -35,11 +37,23 @@ class Service:
         self.speed = 1.0
         self.station = Station(self.lab.plant, self.lock, **options)
 
+    def attach_modbus(self, host="127.0.0.1"):
+        """Serve BESS, DER and GENSET as Modbus TCP equipment, independent of the IEC
+        61850 IEDs (see microgrid/modbus.py). Needs the pymodbus package."""
+        from . import modbus
+        self.speed = 1.0
+        self.modbus = modbus.Hub(self.lab.plant, self.lock)
+        for name in modbus.DEFAULT_PORTS:
+            self.modbus.add(name, host)
+
     def close(self):
         self.running = False
         if self.station:
             self.station.close()
             self.station = None
+        if self.modbus:
+            self.modbus.close()
+            self.modbus = None
 
     def clock(self):
         """Advance simulation time against the monotonic clock in fixed ticks."""
@@ -58,7 +72,8 @@ class Service:
     def snapshot(self):
         with self.lock:
             return {**self.lab.snapshot(), "speed": self.speed,
-                    "station": self.station.snapshot() if self.station else None}
+                    "station": self.station.snapshot() if self.station else None,
+                    "modbus": dict(self.modbus.ports) if self.modbus else None}
 
     def request(self, data):
         with self.lock:
@@ -152,6 +167,10 @@ def main(argv=None):
                         help="also run the IEC 104 gateway and control centre (needs --ieds)")
     parser.add_argument("--iec104-policy", choices=("visibility", "accept", "disabled"), default="visibility",
                         help="remote command policy: refuse-and-record (default), forward, or no listener at all")
+    parser.add_argument("--modbus", action="store_true",
+                        help="serve BESS, DER and GENSET as Modbus TCP equipment (needs pymodbus); "
+                             "independent of --ieds")
+    parser.add_argument("--modbus-host", default="127.0.0.1", help="bind address for the Modbus servers")
     args = parser.parse_args(argv)
     service = Service(args.lineup, args.speed)
     if args.ieds != "none":
@@ -162,6 +181,11 @@ def main(argv=None):
         try:
             service.attach_ieds(wiring=wiring, iec104=args.iec104, iec104_policy=args.iec104_policy)
         except OSError as error:
+            parser.error(str(error))
+    if args.modbus:
+        try:
+            service.attach_modbus(host=args.modbus_host)
+        except (ImportError, OSError) as error:
             parser.error(str(error))
     threading.Thread(target=service.clock, daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(service))

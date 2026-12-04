@@ -2,9 +2,9 @@
 
 Fictional, illustrative training model of the 18-breaker microgrid in
 [build-spec-v0.2](../docs/microgrid/build-spec-v0.2.md). It is separate from the SS-01
-feeder lab. Bay IEDs with real IEC 61850 MMS and GOOSE are being added in phases, with a
-monitoring-only IEC 104 gateway. Bays without an IED are modelled in the plant; there is
-no Modbus yet.
+feeder lab. Bay IEDs with real IEC 61850 MMS and GOOSE are being added in phases, with an
+IEC 104 gateway and optional Modbus TCP for the inverter-based equipment. Bays without an
+IED are modelled in the plant.
 
 ## Run
 
@@ -296,6 +296,39 @@ GENSET 700, FLEX 800, ESSENTIAL 900, FACILITIES 1000, BUSPROT 1100.
 
 Time tags are the IED's source time in UTC. Measurements such as battery charge, fuel level and power are not reported upstream.
 
+### Modbus TCP (BESS, DER, GENSET equipment interface)
+
+Needs the third-party `pymodbus` package (`pip install pymodbus`, BSD-3-Clause) -- the
+only non-standard-library dependency anywhere in the lab, and only if `--modbus` is used.
+Independent of the IEC 61850 IEDs and `--ieds`; it reads and writes the plant directly,
+standing in for the real equipment's own Modbus interface.
+
+```powershell
+python -m microgrid.server --modbus
+```
+
+```bash
+sh microgrid/ied/netlab.sh serve --modbus    # binds on the station network's host address
+```
+
+One TCP server per device, each a separate connection (no shared unit-ID scheme). See
+[modbus.py](modbus.py) for the full, illustrative, SunSpec-inspired holding-register
+layout. In short: readiness, connected, output power, an alarm flag, state of
+charge/fuel/inverter mode, and one writable setpoint, a 0.0-100.0 % power limit that
+curtails the device's rating in the plant's dispatch.
+
+| Device | Default port |
+|---|---|
+| BESS | 502 |
+| DER (PV inverter) | 503 |
+| GENSET | 504 |
+
+Tested with `pymodbus`'s own client (`microgrid.tests.test_modbus`): telemetry matches the
+plant, the limit write reaches `plant.limits` and is reflected back, and out-of-range or
+read-only writes are refused. Not tested against an independent Modbus client or a real
+SunSpec device -- the register layout borrows SunSpec's spirit (scaled values, a power
+limit point) without claiming to implement any SunSpec model.
+
 ### Recording captures
 
 ```powershell
@@ -321,6 +354,7 @@ participant captures.
 | `ied/` | SCL generator and models, C++ IED runtime, MMS client, observer, IEC 104 programs |
 | `goose_pcap.py` | GOOSE decoder used to compare captures with records |
 | `record.py` | MMS and IEC 104 capture recording |
+| `modbus.py` | Modbus TCP equipment interface for BESS, DER and GENSET |
 
 ## Try it
 
@@ -345,6 +379,8 @@ These are not settled by the specification; change them if you want something el
 - A breaker that fails to open on a fault raises an alarm only. No breaker-failure backup.
 - Without `--ieds`, all interlocks are evaluated in the plant.
 - Transformer and bus faults are scripted states.
+- The Modbus power-limit setpoint curtails BESS and GENSET discharge/output rating and PV
+  availability; it does not limit BESS charging, and resets to 100 % on `reset`.
 
 ## Red-team / blue-team mechanics
 

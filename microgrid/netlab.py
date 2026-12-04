@@ -154,6 +154,8 @@ def main():
                         help="up/serve: also wire ENTERPRISE onto the station network, as if unsegmented")
     parser.add_argument("--iec104-policy", choices=("visibility", "accept", "disabled"), default="visibility",
                         help="serve: remote command policy for the segmentation/authority challenges")
+    parser.add_argument("--modbus", action="store_true",
+                        help="serve: also serve BESS, DER and GENSET as Modbus TCP, on the station network")
     args = parser.parse_args()
     require_root()
     sys.dont_write_bytecode = True
@@ -167,8 +169,11 @@ def main():
     else:
         from .server import main as serve
         up(flat=args.flat)
+        arguments = ["--ieds", "netns", "--iec104", "--iec104-policy", args.iec104_policy, "--port", str(args.port)]
+        if args.modbus:
+            arguments += ["--modbus", "--modbus-host", f"{NETWORKS['sta'][1]}.{NETWORKS['sta'][2]}"]
         try:
-            serve(["--ieds", "netns", "--iec104", "--iec104-policy", args.iec104_policy, "--port", str(args.port)])
+            serve(arguments)
         finally:
             down()
 

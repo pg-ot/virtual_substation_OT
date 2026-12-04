@@ -128,6 +128,58 @@ class PickupTable(unittest.TestCase):
         self.attempt(lab, "Q3-1", False)
 
 
+class PowerLimits(unittest.TestCase):
+    """Plant-side effect of the Modbus power-limit setpoint; see microgrid/modbus.py
+    for the wire protocol itself, tested separately with pymodbus."""
+
+    def test_default_limits_do_not_change_ratings(self):
+        lab = Lab()
+        self.assertEqual(lab.plant.limits, {"BESS": 1.0, "DER": 1.0, "GENSET": 1.0})
+        self.assertEqual(lab.plant.forming, "MG")
+        self.assertEqual(lab.plant.forming_rating(), (R.MG_SET_KW * 2, R.MG_SET_KW * 2, float("inf")))
+
+    def test_genset_limit_scales_its_rating(self):
+        lab = island(self, "DG1")
+        lab.plant.set_power_limit("GENSET", 0.5)
+        continuous, short, step = lab.plant.forming_rating()
+        self.assertAlmostEqual(continuous, R.DG_KW * 0.5)
+        self.assertAlmostEqual(short, R.DG_SHORT_KW * 0.5)
+        self.assertAlmostEqual(step, R.DG_STEP_KW * 0.5)
+
+    def test_bess_limit_scales_its_rating(self):
+        lab = island(self, "BESS")
+        lab.plant.set_power_limit("BESS", 0.25)
+        continuous, short, _ = lab.plant.forming_rating()
+        self.assertAlmostEqual(continuous, R.BESS_KW * 0.25)
+        self.assertAlmostEqual(short, R.BESS_SHORT_KW * 0.25)
+
+    def test_der_limit_curtails_pv_contribution(self):
+        lab = island(self, "BESS")
+        operate(self, lab, "Q2A", True)
+        operate(self, lab, "Q3-3", True)
+        lab.plant.set_power_limit("DER", 0.0)
+        lab.run(1)
+        self.assertEqual(lab.plant.power["pv"], 0.0)
+        lab.plant.set_power_limit("DER", 1.0)
+        lab.run(1)
+        self.assertGreater(lab.plant.power["pv"], 0.0)
+
+    def test_fraction_is_clamped_and_invalid_name_raises(self):
+        lab = Lab()
+        lab.plant.set_power_limit("BESS", 5)
+        self.assertEqual(lab.plant.limits["BESS"], 1.0)
+        lab.plant.set_power_limit("BESS", -5)
+        self.assertEqual(lab.plant.limits["BESS"], 0.0)
+        with self.assertRaises(ValueError):
+            lab.plant.set_power_limit("NOPE", 0.5)
+
+    def test_reset_restores_default_limits(self):
+        lab = Lab()
+        lab.plant.set_power_limit("GENSET", 0.3)
+        lab.reset()
+        self.assertEqual(lab.plant.limits, {"BESS": 1.0, "DER": 1.0, "GENSET": 1.0})
+
+
 class Outage(unittest.TestCase):
     def test_sequence_with_healthy_bess_and_dg1(self):
         lab = Lab()

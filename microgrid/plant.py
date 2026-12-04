@@ -50,6 +50,8 @@ class Plant:
         self.zone_resets = {zone: count + 1 for zone, count in previous.items()}
         self.uncleared = {"load_bus": 0.0, "micro_bus": 0.0}
         self.available = {"utility": True, "pv": True, "bess": True, "drive1": True, "drive2": True}
+        # Equipment power-limit setpoints, settable over Modbus (0.0-1.0, fraction of rating).
+        self.limits = {"BESS": 1.0, "DER": 1.0, "GENSET": 1.0}
         self.lockouts = {"load_bus": False, "micro_bus": False, "transformer": False}
         self.faults = {"load_bus": False, "micro_bus": False, "transformer": False}
         self.soc = R.SOC_CEILING
@@ -175,9 +177,11 @@ class Plant:
     def forming_rating(self):
         """(continuous, short-term, largest step) of the grid-forming source."""
         if self.forming == "BESS":
-            return R.BESS_KW, R.BESS_SHORT_KW, float("inf")
+            limit = self.limits["BESS"]
+            return R.BESS_KW * limit, R.BESS_SHORT_KW * limit, float("inf")
         if self.forming == "DG1":
-            return R.DG_KW, R.DG_SHORT_KW, R.DG_STEP_KW
+            limit = self.limits["GENSET"]
+            return R.DG_KW * limit, R.DG_SHORT_KW * limit, R.DG_STEP_KW * limit
         if self.forming == "MG":
             kw = R.MG_SET_KW * self.mg_sets()
             return kw, kw, float("inf")
@@ -459,6 +463,16 @@ class Plant:
             self.trip("Q2D", "BESS inverter trip")
         self._update_forming()
 
+    def set_power_limit(self, name, fraction):
+        """A Modbus equipment power-limit setpoint (0.0-1.0, fraction of rating)."""
+        if name not in self.limits:
+            raise ValueError(f"Unknown equipment {name}")
+        fraction = max(0.0, min(1.0, float(fraction)))
+        if abs(self.limits[name] - fraction) < EPS:
+            return
+        self.limits[name] = fraction
+        self.log(name, f"Modbus power limit set to {fraction * 100:.1f} %", "scenario")
+
     def inject_fault(self, zone):
         if zone not in self.faults:
             raise ValueError(f"Unknown fault zone {zone}")
@@ -613,7 +627,7 @@ class Plant:
     def _dispatch(self, dt):
         """Active-power balance, energy integration and overload protection."""
         load = self.micro_demand()
-        pv_available = R.PV_KW if self.pv_connected() else 0.0
+        pv_available = R.PV_KW * self.limits["DER"] if self.pv_connected() else 0.0
         wanted = R.BESS_CHARGE_KW if (self.bess_connected() and self.soc < R.SOC_CEILING - EPS) else 0.0
         power = {"mg": 0.0, "bess": 0.0, "dg": 0.0, "pv": 0.0}
         if self.forming == "BESS":
