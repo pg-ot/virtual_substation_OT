@@ -156,8 +156,9 @@ function render(s){
    const action = !s.lockouts[z]?['fault','Inject fault']:s.faults[z]?['clear_fault','Clear cause']:['reset_lockout','Reset lockout'];
    return '<div class="row"><span'+(s.lockouts[z]?' class="bad"':'')+'>'+l+(s.lockouts[z]?' locked out':'')+'</span><button data-key="'+z+'" data-zone="'+z+'" data-do="'+action[0]+'">'+action[1]+'</button></div>';}).join(''));
  $('modbusCard').hidden = !s.modbus;
- if(s.modbus) panel('modbus', Object.entries(s.modbus).map(([name,address])=>
-   '<div class="row"><span>'+esc(name)+'</span><strong>'+esc(address)+'</strong></div>').join('')
+ if(s.modbus) panel('modbus', '<div class="row"><span>Server</span><strong>'+esc(s.modbus.address)+'</strong></div>'
+   +Object.entries(s.modbus.units).map(([name,unit])=>
+   '<div class="row"><span>'+esc(name)+'</span><strong>unit '+unit+'</strong></div>').join('')
    +'<p class="small">Live telemetry and one writable power-limit setpoint per device. Not tested against an independent Modbus client.</p>');
  $('iedCard').hidden = !s.station;
  if(s.station) panel('ieds', '<div>Peer link: '+esc(s.station.mode)+'</div>'+Object.entries(s.station.ieds).map(([name,r])=>

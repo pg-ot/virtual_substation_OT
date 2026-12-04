@@ -2,7 +2,7 @@
 
     python -m microgrid.server [--port 8095] [--lineup normal] [--speed 1]
     python -m microgrid.server --ieds bench
-    python -m microgrid.server --modbus       (BESS/DER/GENSET as Modbus TCP, needs pymodbus)
+    python -m microgrid.server --modbus       (BESS/DER/GENSET on Modbus TCP, one port, needs pymodbus)
     sh microgrid/ied/netlab.sh serve          (Linux: virtual station network, real GOOSE)
 
 Binds to loopback. There is no authentication: operator and scenario requests
@@ -37,14 +37,16 @@ class Service:
         self.speed = 1.0
         self.station = Station(self.lab.plant, self.lock, **options)
 
-    def attach_modbus(self, host="127.0.0.1"):
-        """Serve BESS, DER and GENSET as Modbus TCP equipment, independent of the IEC
+    def attach_modbus(self, host="127.0.0.1", port=None):
+        """Serve BESS, DER and GENSET as Modbus TCP equipment on one port (default
+        502), as separate unit IDs (see modbus.UNIT_IDS), independent of the IEC
         61850 IEDs (see microgrid/modbus.py). Needs the pymodbus package."""
         from . import modbus
         self.speed = 1.0
         self.modbus = modbus.Hub(self.lab.plant, self.lock)
-        for name in modbus.DEFAULT_PORTS:
-            self.modbus.add(name, host)
+        for name in modbus.UNIT_IDS:
+            self.modbus.add(name)
+        self.modbus.serve(host, modbus.DEFAULT_PORT if port is None else port)
 
     def close(self):
         self.running = False
@@ -73,7 +75,8 @@ class Service:
         with self.lock:
             return {**self.lab.snapshot(), "speed": self.speed,
                     "station": self.station.snapshot() if self.station else None,
-                    "modbus": dict(self.modbus.ports) if self.modbus else None}
+                    "modbus": {"address": self.modbus.address, "units": self.modbus.units}
+                    if self.modbus else None}
 
     def request(self, data):
         with self.lock:
@@ -170,7 +173,8 @@ def main(argv=None):
     parser.add_argument("--modbus", action="store_true",
                         help="serve BESS, DER and GENSET as Modbus TCP equipment (needs pymodbus); "
                              "independent of --ieds")
-    parser.add_argument("--modbus-host", default="127.0.0.1", help="bind address for the Modbus servers")
+    parser.add_argument("--modbus-host", default="127.0.0.1", help="bind address for the Modbus server")
+    parser.add_argument("--modbus-port", type=int, default=None, help="default 502; needs privilege on Linux")
     args = parser.parse_args(argv)
     service = Service(args.lineup, args.speed)
     if args.ieds != "none":
@@ -184,7 +188,7 @@ def main(argv=None):
             parser.error(str(error))
     if args.modbus:
         try:
-            service.attach_modbus(host=args.modbus_host)
+            service.attach_modbus(host=args.modbus_host, port=args.modbus_port)
         except (ImportError, OSError) as error:
             parser.error(str(error))
     threading.Thread(target=service.clock, daemon=True).start()

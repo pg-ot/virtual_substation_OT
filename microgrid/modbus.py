@@ -5,10 +5,14 @@ and not validated against an independent Modbus client (unlike the IEC 61850 sid
 microgrid/README.md). Needs the third-party `pymodbus` package (BSD-3-Clause), not
 part of the lab's otherwise standard-library HTTP server.
 
-Each device is a separate Modbus TCP server, read from and written to the live plant
-model directly (there is no separate "equipment" process to connect to, matching how
-the plant already models this equipment). All three run in one asyncio event loop, in
-one background thread of the main lab process.
+One TCP server, one port (default 502), all three devices on it as separate unit
+("device") IDs -- the conventional Modbus TCP arrangement, not one port per device.
+Read from and written to the live plant model directly: there is no separate
+"equipment" process to connect to, matching how the plant already models this
+equipment. The server runs in its own asyncio event loop, in one background thread
+of the main lab process.
+
+    Unit ID 1  BESS    2  DER (PV)    3  GENSET
 
 Holding registers, 16-bit, PDU addresses 0-based as given here. Power values are
 two's-complement signed; everything else is unsigned.
@@ -34,7 +38,8 @@ from . import ratings as R
 REGISTER_COUNT = 7
 LIMIT_REGISTER = 3
 ENGINE_STATES = ("stopped", "starting", "running", "failed", "cooldown")
-DEFAULT_PORTS = {"BESS": 502, "DER": 503, "GENSET": 504}
+DEFAULT_PORT = 502
+UNIT_IDS = {"BESS": 1, "DER": 2, "GENSET": 3}
 
 
 def _u16(value):
@@ -98,17 +103,21 @@ def _import_pymodbus():
 
 
 class Hub:
-    """One asyncio event loop, in one background thread, hosting one Modbus TCP
-    server per device added. Read and write callbacks run on that thread; they must
-    not block it, so they only ever take `lock` briefly.
+    """One Modbus TCP server, one device (unit ID) per name added, served from one
+    asyncio event loop in a background thread. Read and write callbacks run on that
+    thread; they must not block it, so they only ever take `lock` briefly.
+
+    Usage: add() every device, then serve() once to actually open the port.
     """
 
     def __init__(self, plant, lock):
         (self._DeviceContext, self._ServerContext, self._LiveBlock, self._ExcCodes,
          self._TcpServer) = _import_pymodbus()
         self._plant, self._lock = plant, lock
-        self._servers = {}
-        self.ports = {}       # name -> "host:port", for status display
+        self._devices = {}   # unit id -> ModbusDeviceContext
+        self._server = None
+        self.address = None
+        self.units = dict(UNIT_IDS)   # for status display
         self._loop = None
         ready = threading.Event()
         self._thread = threading.Thread(target=self._run, args=(ready,), daemon=True)
@@ -122,9 +131,11 @@ class Hub:
         ready.set()
         self._loop.run_forever()
 
-    def add(self, name, host, port=None):
-        """Start one device's server. Raises OSError if the port cannot be bound."""
-        port = DEFAULT_PORTS[name] if port is None else port
+    def add(self, name):
+        """Register one device by name (see UNIT_IDS). Call serve() afterwards to
+        actually start listening; add() alone does not open any port."""
+        if self._server is not None:
+            raise RuntimeError("add() must be called before serve()")
         read = READERS[name]
 
         def get_values(address, count=1):
@@ -145,31 +156,33 @@ class Hub:
                 self._plant.set_power_limit(name, value / 1000.0)
             return None
 
+        block = self._LiveBlock(get_values, set_values)
+        self._devices[UNIT_IDS[name]] = self._DeviceContext(hr=block)
+
+    def serve(self, host, port=DEFAULT_PORT):
+        """Open the single listener for every device added so far. Raises OSError if
+        the port cannot be bound."""
+        context = self._ServerContext(devices=self._devices, single=False)
+
         async def start():
             # ModbusTcpServer needs a running loop to construct, so build and start
             # it in the same coroutine, scheduled onto the hub's own loop thread.
-            block = self._LiveBlock(get_values, set_values)
-            context = self._ServerContext(devices=self._DeviceContext(hr=block), single=True)
             server = self._TcpServer(context, address=(host, port))
             await server.serve_forever(background=True)
             return server
 
-        self._servers[name] = asyncio.run_coroutine_threadsafe(start(), self._loop).result(5)
-        self.ports[name] = f"{host}:{port}"
+        self._server = asyncio.run_coroutine_threadsafe(start(), self._loop).result(5)
+        self.address = f"{host}:{port}"
 
     def close(self):
         if not self._loop:
             return
-
-        async def shutdown():
-            for server in self._servers.values():
-                await server.shutdown()
-
-        try:
-            asyncio.run_coroutine_threadsafe(shutdown(), self._loop).result(5)
-        except Exception:
-            pass
+        if self._server is not None:
+            try:
+                asyncio.run_coroutine_threadsafe(self._server.shutdown(), self._loop).result(5)
+            except Exception:
+                pass
         self._loop.call_soon_threadsafe(self._loop.stop)
         self._thread.join(5)
         self._loop.close()
-        self._loop, self._servers = None, {}
+        self._loop, self._server, self._devices, self.address = None, None, {}, None

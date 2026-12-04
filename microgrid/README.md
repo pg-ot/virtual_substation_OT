@@ -311,23 +311,28 @@ python -m microgrid.server --modbus
 sh microgrid/ied/netlab.sh serve --modbus    # binds on the station network's host address
 ```
 
-One TCP server per device, each a separate connection (no shared unit-ID scheme). See
-[modbus.py](modbus.py) for the full, illustrative, SunSpec-inspired holding-register
-layout. In short: readiness, connected, output power, an alarm flag, state of
-charge/fuel/inverter mode, and one writable setpoint, a 0.0-100.0 % power limit that
-curtails the device's rating in the plant's dispatch.
+One TCP server, port 502 by default (`--modbus-port`), with the three devices as
+separate unit (device) IDs -- the conventional Modbus TCP arrangement, not one port
+per device. See [modbus.py](modbus.py) for the full, illustrative, SunSpec-inspired
+holding-register layout. In short: readiness, connected, output power, an alarm flag,
+state of charge/fuel/inverter mode, and one writable setpoint, a 0.0-100.0 % power
+limit that curtails the device's rating in the plant's dispatch.
 
-| Device | Default port |
+| Device | Unit ID |
 |---|---|
-| BESS | 502 |
-| DER (PV inverter) | 503 |
-| GENSET | 504 |
+| BESS | 1 |
+| DER (PV inverter) | 2 |
+| GENSET | 3 |
+
+Port 502 needs root on Linux, same as MMS port 102; `--modbus-port` picks another one
+for development without privilege.
 
 Tested with `pymodbus`'s own client (`microgrid.tests.test_modbus`): telemetry matches the
-plant, the limit write reaches `plant.limits` and is reflected back, and out-of-range or
-read-only writes are refused. Not tested against an independent Modbus client or a real
-SunSpec device -- the register layout borrows SunSpec's spirit (scaled values, a power
-limit point) without claiming to implement any SunSpec model.
+plant, the limit write reaches `plant.limits` and is reflected back, a write to one unit
+ID does not touch another, and out-of-range, read-only or unknown-unit-ID requests are
+refused. Not tested against an independent Modbus client or a real SunSpec device -- the
+register layout borrows SunSpec's spirit (scaled values, a power limit point) without
+claiming to implement any SunSpec model.
 
 ### Recording captures
 
