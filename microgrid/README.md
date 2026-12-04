@@ -224,8 +224,10 @@ python microgrid/ied/scl/generate.py
 - Feeder, motor, source and transformer protection trips act directly on the breaker and
   need no IED or station link. Bus faults are the exception, below.
 - MMS has no authentication. IEDs bind to loopback unless `--bind` says otherwise.
-- `--test-hooks` lets the test suite (or a facilitator, via each IED's stdin) mute a
-  publisher, drop a subscription, or set a wrong clock (`clock-skew <signed ms>`). The
+- `--test-hooks` lets the test suite mute a publisher, drop a subscription, or set a wrong
+  clock (`clock-skew <signed ms>`) through each IED's stdin. Nothing outside the test suite
+  passes this flag yet, so a facilitator cannot reach these hooks in a normal run, and
+  `reset` does not clear them. The
   skew shows up only in that IED's own reported point timestamps over MMS and, via the
   gateway, IEC 104 -- never in GOOSE, which times itself independently.
 
@@ -344,6 +346,10 @@ Writes `build/captures/microgrid-mms.pcap` and `microgrid-iec104.pcap` from a sh
 switching scenario with a utility outage and a load-bus fault, using tshark on the loopback interface. Stop a
 running lab first. These show loopback addresses and no GOOSE; use `netlab.sh record` for
 participant captures.
+
+For the full picture (architecture, challenge hooks, scoring observables, known issues,
+gaps and decisions) see the
+[challenge-author context pack](../docs/microgrid/CHALLENGE-AUTHOR-CONTEXT.md).
 
 ## Layout
 
