@@ -26,7 +26,7 @@ from) and [../../microgrid/README.md](../../microgrid/README.md) (run and protoc
 | Reviewing readiness | 1.3, 11, 12 |
 
 Section map: 1 Overview · 2 Quick start · 3 The site and electrical model · 4 Control logic
-· 5 Network and protocol architecture · 6 Challenge hooks (every lever) · 7 What a scorer can
+· 5 Network and protocol architecture (with a diagram) · 6 Challenge hooks (every lever) · 7 What a scorer can
 observe · 8 Measured behaviour · 9 Fidelity: what is safe to teach · 10 Threat model and
 worst cases · 11 Challenge feasibility against the plan · 12 Known issues and gaps · 13
 Testing · 14 Glossary · 15 Rules for authors · 16 Repository, versions, licensing · 17
@@ -275,6 +275,13 @@ trips act directly on the breaker with no IED or network.
 
 ## 5. Network and protocol architecture
 
+### 5.0 Architecture at a glance
+
+![Implemented architecture](architecture.svg)
+
+The diagram shows what is built, in the station / bay / process level style, and lists what is
+not built. Source: [architecture.svg](architecture.svg).
+
 ### 5.1 Processes
 
 ```
@@ -368,6 +375,30 @@ Full map in Appendix C.
 
 **Modbus map.** Unit IDs BESS 1, DER 2, GENSET 3; seven holding registers each; only register 3
 (power limit, 0 to 1000 = 0.0 to 100.0 %) is writable. Full map in Appendix D.
+
+### 5.5 Comparison with the reference architecture
+
+Measured against a reference station / bay / process diagram with a remote control centre, OT
+firewall, station-level HMI, microgrid controller, protocol gateway and engineering station,
+five bay IEDs, a GOOSE network, CT/VT process level and supporting systems:
+
+| Reference element | Implementation | Match |
+|---|---|---|
+| Remote control centre (IEC 104 master) | `mg-control104`, .40 | Yes, minimal |
+| OT firewall | None; two networks and a dual-homed gateway | No |
+| Protocol gateway (104 server, MMS client) | `mg-gateway104` | Yes |
+| Microgrid controller (EMS, MMS client) | `supervisor.py` via `mg-adapter`, inside the Python process | Functionally |
+| Local HMI / SCADA (MMS client) | Web HMI reads the plant directly, not an MMS client | Partly |
+| Engineering station | None | No |
+| Managed station network, MMS on 102 | Linux bridge; no managed-switch features | Partly |
+| Bay IEDs (MMS server and GOOSE) | 11 IEDs against 5 | Yes, a superset |
+| Separate GOOSE Layer 2 network | Same bridge as MMS; real GOOSE on Linux only | Partly |
+| Process level with CT/VT | Plant model and private field wiring; contacts and coils only | Partly |
+| Time server, IDS, logging, DER controllers | None; DER equipment is served from the plant over Modbus | No |
+
+Cheapest additions, each a namespace on the existing network lab (an estimate, not built): an
+OT firewall between the enterprise and supervisory networks, central logging, an IDS on a
+mirrored port. A time server depends on the clock-basis decision (section 17, item 8).
 
 ---
 
