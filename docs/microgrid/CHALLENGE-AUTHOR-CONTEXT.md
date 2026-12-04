@@ -140,6 +140,12 @@ Values from `ratings.py`; configurable; illustrative.
 
 ### 3.1 Topology
 
+![Single-line diagram, normal lineup](single-line-diagram.svg)
+
+Single-line diagram of the normal lineup ([single-line-diagram.svg](single-line-diagram.svg)): breaker
+states, energized and de-energized paths, the Q3 / Q2-1 interlock and the two bus-protection
+zones. The text version follows.
+
 ```
  Utility -- Q1 --+-- Q1-1 -- M2 -- G2 --Q2B--+
                  +-- Q1-2 -- M1 -- G1 --Q2C--+

@@ -1,0 +1,189 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 800" width="1000" height="800" font-family="Segoe UI, Arial, sans-serif">
+  <title>Virtual microgrid lab: single-line diagram, normal lineup</title>
+  <style>
+    .tag{font-size:11px;fill:#1b2430}
+    .name{font-size:12px;font-weight:700;fill:#1b2430;text-anchor:middle}
+    .sub{font-size:10.5px;fill:#44505e;text-anchor:middle}
+    .note{font-size:11px;fill:#44505e}
+    .util{stroke:#222;stroke-width:2.5;fill:none}
+    .mg{stroke:#1a9850;stroke-width:2.5;fill:none}
+    .ld{stroke:#2563eb;stroke-width:2.5;fill:none}
+    .dead{stroke:#9aa1ab;stroke-width:2.5;fill:none;stroke-dasharray:5 4}
+    .busmg{stroke:#1a9850;stroke-width:7;fill:none;stroke-linecap:round}
+    .busld{stroke:#2563eb;stroke-width:7;fill:none;stroke-linecap:round}
+    .closed{fill:#1f3a5f;stroke:#1f3a5f;stroke-width:1.5}
+    .open{fill:#fff;stroke:#1f3a5f;stroke-width:1.5}
+    .box{fill:#f3f3f3;stroke:#8a8f98;stroke-width:1.3}
+    .gen{fill:#eaf7ee;stroke:#3a9a58;stroke-width:1.3}
+    .src{fill:#eaf7ee;stroke:#3a9a58;stroke-width:1.3}
+    .srcdead{fill:#f3f3f3;stroke:#9aa1ab;stroke-width:1.3;stroke-dasharray:4 3}
+    .load{fill:#eef3ff;stroke:#2563eb;stroke-width:1.3}
+    .itl{stroke:#d9342b;stroke-width:2;fill:none;stroke-dasharray:6 4}
+  </style>
+
+  <text x="20" y="22" class="name" style="text-anchor:start;font-size:14px">Single-line diagram · normal lineup</text>
+
+  <!-- Protection zones -->
+  <rect x="70" y="342" width="660" height="156" rx="8" style="fill:#1a9850;fill-opacity:.07;stroke:#1a9850;stroke-width:1;stroke-dasharray:6 4"/>
+  <text class="note" x="78" y="491" style="fill:#1a7a42;font-size:10px">MICROGRID-BUS ZONE (BUSPROT)</text>
+  <rect x="40" y="540" width="920" height="178" rx="8" style="fill:#2563eb;fill-opacity:.06;stroke:#2563eb;stroke-width:1;stroke-dasharray:6 4"/>
+  <text class="note" x="48" y="711" style="fill:#1d4fb8;font-size:10px">LOAD-BUS ZONE (BUSPROT)</text>
+
+  <!-- Utility -->
+  <rect class="box" x="470" y="26" width="160" height="34" rx="6"/>
+  <text class="name" x="550" y="48" style="font-size:13px">Utility supply</text>
+  <path class="util" d="M550 60V80"/>
+  <rect class="closed" x="540" y="80" width="20" height="20"/>
+  <text class="tag" x="568" y="94">Q1</text>
+  <path class="util" d="M550 100V120"/>
+  <path class="util" d="M200 120H880" style="stroke-width:3.5"/>
+
+  <!-- Branch Q1-1: M2, G2, Q2B -->
+  <path class="util" d="M200 120V145"/>
+  <rect class="closed" x="190" y="145" width="20" height="20"/>
+  <text class="tag" x="218" y="159">Q1-1</text>
+  <path class="util" d="M200 165V190"/>
+  <rect class="box" x="140" y="190" width="120" height="36" rx="5"/>
+  <text class="name" x="200" y="212">Motor M2</text>
+  <path class="mg" d="M200 226V250"/>
+  <rect class="gen" x="140" y="250" width="120" height="40" rx="5"/>
+  <text class="name" x="200" y="268">G2</text><text class="sub" x="200" y="282">14 kW</text>
+  <path class="mg" d="M200 290V310"/>
+  <rect class="closed" x="190" y="310" width="20" height="20"/>
+  <text class="tag" x="218" y="324">Q2B</text>
+  <path class="mg" d="M200 330V360"/>
+
+  <!-- Branch Q1-2: M1, G1, Q2C -->
+  <path class="util" d="M400 120V145"/>
+  <rect class="closed" x="390" y="145" width="20" height="20"/>
+  <text class="tag" x="418" y="159">Q1-2</text>
+  <path class="util" d="M400 165V190"/>
+  <rect class="box" x="340" y="190" width="120" height="36" rx="5"/>
+  <text class="name" x="400" y="212">Motor M1</text>
+  <path class="mg" d="M400 226V250"/>
+  <rect class="gen" x="340" y="250" width="120" height="40" rx="5"/>
+  <text class="name" x="400" y="268">G1</text><text class="sub" x="400" y="282">14 kW</text>
+  <path class="mg" d="M400 290V310"/>
+  <rect class="closed" x="390" y="310" width="20" height="20"/>
+  <text class="tag" x="418" y="324">Q2C</text>
+  <path class="mg" d="M400 330V360"/>
+
+  <!-- Branch Q1-3: transformer, Q3 -->
+  <path class="util" d="M880 120V145"/>
+  <rect class="closed" x="870" y="145" width="20" height="20"/>
+  <text class="tag" x="898" y="159">Q1-3</text>
+  <path class="util" d="M880 165V190"/>
+  <rect class="box" x="790" y="190" width="180" height="50" rx="5"/>
+  <text class="name" x="880" y="210">Transformer</text>
+  <text class="sub" x="880" y="225">40 kW limit · 415/415 V Dyn11</text>
+  <path class="ld" d="M880 240V270"/>
+  <rect class="closed" x="870" y="270" width="20" height="20"/>
+  <text class="tag" x="898" y="284">Q3</text>
+  <path class="ld" d="M880 290V560"/>
+
+  <!-- Microgrid bus -->
+  <path class="busmg" d="M95 360H700"/>
+  <text class="name" x="96" y="350" style="text-anchor:start;fill:#1a7a42;font-size:11px">MICROGRID BUS</text>
+
+  <!-- NE1 earthing -->
+  <path class="mg" d="M550 360V336"/>
+  <rect class="closed" x="540" y="316" width="20" height="20"/>
+  <text class="tag" x="568" y="330">NE1</text>
+  <path class="mg" d="M550 316V300"/>
+  <path d="M538 300H562M542 295H558M546 290H554" style="stroke:#1a9850;stroke-width:2"/>
+
+  <!-- Microgrid feeders -->
+  <path class="mg" d="M120 360V385"/>
+  <rect class="closed" x="110" y="385" width="20" height="20"/>
+  <text class="tag" x="138" y="399">Q2A</text>
+  <path class="mg" d="M120 405V428"/>
+  <rect class="src" x="70" y="428" width="100" height="48" rx="5"/>
+  <text class="name" x="120" y="448">PV</text><text class="sub" x="120" y="463">5 kW</text>
+
+  <path class="mg" d="M260 360V385"/>
+  <rect class="closed" x="250" y="385" width="20" height="20"/>
+  <text class="tag" x="278" y="399">Q2D</text>
+  <path class="mg" d="M260 405V428"/>
+  <rect class="src" x="205" y="428" width="110" height="48" rx="5"/>
+  <text class="name" x="260" y="448">BESS</text><text class="sub" x="260" y="463">22 kW / 44 kWh</text>
+
+  <path class="mg" d="M470 360V385"/>
+  <rect class="open" x="460" y="385" width="20" height="20"/>
+  <text class="tag" x="488" y="399">Q2E (open)</text>
+  <path class="dead" d="M470 405V428"/>
+  <rect class="srcdead" x="420" y="428" width="100" height="48" rx="5"/>
+  <text class="name" x="470" y="448">DG1</text><text class="sub" x="470" y="463">30 kW</text>
+
+  <path class="mg" d="M620 360V385"/>
+  <rect class="open" x="610" y="385" width="20" height="20"/>
+  <text class="tag" x="638" y="399">Q2 (open)</text>
+  <path class="dead" d="M620 405V428"/>
+  <rect class="srcdead" x="570" y="428" width="100" height="48" rx="5"/>
+  <text class="name" x="620" y="448">EV charging</text><text class="sub" x="620" y="463">5 kW</text>
+
+  <!-- Q2-1 microgrid incomer -->
+  <path class="mg" d="M700 360V460"/>
+  <rect class="open" x="690" y="460" width="20" height="20"/>
+  <text class="tag" x="640" y="486" style="text-anchor:start">Q2-1 (open)</text>
+  <path class="ld" d="M700 480V560"/>
+
+  <!-- Incomer interlock -->
+  <path class="itl" d="M870 280H770V470H712"/>
+  <text class="note" x="776" y="372" style="fill:#d9342b;font-size:10.5px">Incomer interlock:</text>
+  <text class="note" x="776" y="386" style="fill:#d9342b;font-size:10.5px">Q3 and Q2-1 are never</text>
+  <text class="note" x="776" y="400" style="fill:#d9342b;font-size:10.5px">both closed</text>
+
+  <!-- Load bus -->
+  <path class="busld" d="M60 560H960"/>
+  <text class="name" x="712" y="553" style="text-anchor:start;fill:#1d4fb8;font-size:11px">LOAD BUS</text>
+
+  <path class="ld" d="M110 560V585"/>
+  <rect class="closed" x="100" y="585" width="20" height="20"/>
+  <text class="tag" x="128" y="599">Q3-1</text>
+  <path class="ld" d="M110 605V650"/>
+  <rect class="load" x="50" y="650" width="120" height="48" rx="5"/>
+  <text class="name" x="110" y="670">Administration</text><text class="sub" x="110" y="685">7.5 kW</text>
+
+  <path class="ld" d="M280 560V585"/>
+  <rect class="closed" x="270" y="585" width="20" height="20"/>
+  <text class="tag" x="298" y="599">Q3-2</text>
+  <path class="ld" d="M280 605V650"/>
+  <rect class="load" x="220" y="650" width="120" height="48" rx="5"/>
+  <text class="name" x="280" y="670">Water</text><text class="sub" x="280" y="685">5 kW</text>
+
+  <path class="ld" d="M450 560V585"/>
+  <rect class="closed" x="440" y="585" width="20" height="20"/>
+  <text class="tag" x="468" y="599">Q3-3</text>
+  <path class="ld" d="M450 605V612"/>
+  <rect class="box" x="410" y="612" width="80" height="26" rx="4"/>
+  <text class="name" x="450" y="629" style="font-size:11px">UPS 3 kWh</text>
+  <path class="ld" d="M450 638V650"/>
+  <rect class="load" x="390" y="650" width="120" height="48" rx="5"/>
+  <text class="name" x="450" y="670">Essential</text><text class="sub" x="450" y="685">10 kW</text>
+
+  <path class="ld" d="M620 560V585"/>
+  <rect class="closed" x="610" y="585" width="20" height="20"/>
+  <text class="tag" x="638" y="599">Q3-4</text>
+  <path class="ld" d="M620 605V650"/>
+  <rect class="load" x="560" y="650" width="120" height="48" rx="5"/>
+  <text class="name" x="620" y="670">Facilities</text><text class="sub" x="620" y="685">3 kW (includes M3)</text>
+
+  <path class="ld" d="M790 560V585"/>
+  <rect class="closed" x="780" y="585" width="20" height="20"/>
+  <text class="tag" x="808" y="599">Q3-5</text>
+  <path class="ld" d="M790 605V650"/>
+  <rect class="load" x="730" y="650" width="120" height="48" rx="5"/>
+  <text class="name" x="790" y="670">Workshop</text><text class="sub" x="790" y="685">6 kW</text>
+
+  <!-- Legend -->
+  <g transform="translate(40,732)">
+    <rect class="closed" x="0" y="0" width="14" height="14"/><text class="note" x="20" y="11">closed</text>
+    <rect class="open" x="78" y="0" width="14" height="14"/><text class="note" x="98" y="11">open</text>
+    <path class="mg" d="M150 7H180"/><text class="note" x="186" y="11">energized by microgrid</text>
+    <path class="ld" d="M340 7H370"/><text class="note" x="376" y="11">energized load bus</text>
+    <path class="dead" d="M500 7H530"/><text class="note" x="536" y="11">de-energized</text>
+    <path class="itl" d="M640 7H670"/><text class="note" x="676" y="11">interlock</text>
+  </g>
+  <text class="note" x="40" y="768">Normal lineup: Q2-1, Q2E and Q2 open; everything else closed. The legacy lineup differs. Q1A (the G3 branch) is omitted: it can never close.</text>
+  <text class="note" x="40" y="784">Q1-1/Q2B and Q1-2/Q2C are drawn without crossing wires; the lab's HMI draws them in the opposite order. Same connections. Illustrative ratings, discrete states only.</text>
+</svg>
