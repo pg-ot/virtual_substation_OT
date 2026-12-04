@@ -95,7 +95,7 @@ Shedding order is the reverse of priority: EV, workshop, facilities, administrat
 | Load bus | Q3, Q2-1, Q3-1 to Q3-5 |
 | Microgrid bus | Q2-1, Q2, Q2A, Q2B, Q2C, Q2D, Q2E |
 
-BUSPROT trips by GOOSE. This is a deliberate exception to direct local tripping, chosen to
+Lockouts are reset by hand at each bay. BUSPROT trips by GOOSE. This is a deliberate exception to direct local tripping, chosen to
 create observable station-bus traffic. Each affected IED latches its own lockout, which
 survives loss of further messages. Stale GCB_ZONE data withdraws close permissives.
 
@@ -107,10 +107,14 @@ survives loss of further messages. Stale GCB_ZONE data withdraws close permissiv
 | GCB_MOTOR (new) | MOTOR | DER, MICRO_IN | Drive 1 and 2 available, trips |
 | GCB_TRANS_IN | TRANSFORMER | MICRO_IN, ESSENTIAL, FLEX | Q3 position, path availability, lockout |
 | GCB_MICRO_IN | MICRO_IN | TRANSFORMER, ESSENTIAL, FLEX, BESS, DER, GENSET | Q2-1 and NE1 position, lockout |
-| GCB_BESS | BESS | MICRO_IN, DER, ESSENTIAL, GENSET | Forming state, Q2D, reserve alarm |
-| GCB_DER | DER | MICRO_IN, BESS | Aggregate readiness |
-| GCB_GENSET (new) | GENSET | MICRO_IN, BESS, DER, FLEX | Engine ready, forming state, Q2E, fuel alarm |
-| GCB_ZONE (new) | BUSPROT | TRANSFORMER, MICRO_IN, DER, BESS, GENSET, FLEX, ESSENTIAL, FACILITIES | Zone trips and lockouts |
+| GCB_BESS | BESS | MICRO_IN, DER, ESSENTIAL, GENSET | Forming state, Q2D, reserve alarm, inverter ready, close pending |
+| GCB_DER | DER | MICRO_IN, BESS, GENSET | Q2A to Q2C positions, motor-generator sets supplying, close pending |
+| GCB_GENSET (new) | GENSET | MICRO_IN, BESS, DER, FLEX | Engine ready, forming state, Q2E, fuel alarm, close pending |
+| GCB_ZONE (new) | BUSPROT | TRANSFORMER, MICRO_IN, DER, BESS, GENSET, FLEX, ESSENTIAL, FACILITIES | Load-bus and microgrid-bus trip, held while locked out |
+
+Found while building the source IEDs: GENSET must hear GCB_DER to refuse paralleling the
+motor-generator sets, and the three source datasets need a close-pending member so two
+sources cannot energize a dead bus together.
 
 Each dataset carries quality. Revision 0.1 validity rules apply to all subscriptions.
 Load capacity permission is issued by the supervisor over MMS; the IED still enforces

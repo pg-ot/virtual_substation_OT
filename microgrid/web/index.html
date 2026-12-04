@@ -10,7 +10,7 @@
 </head>
 <body>
 <main>
-<header><div><h1>Microgrid training lab</h1><p>Fictional site · 18 breakers · Illustrative ratings · Increment 1: plant model and supervisor</p></div>
+<header><div><h1>Microgrid training lab</h1><p>Fictional site · 18 breakers · Illustrative ratings · Plant model, supervisor and bay IEDs</p></div>
 <div class="actions"><span class="tag" id="link">Connecting</span><span class="tag" id="clock"></span></div></header>
 <section class="metrics" aria-label="System overview">
 <div class="card"><span>LOAD BUS SUPPLY</span><strong id="source"></strong></div>
@@ -28,6 +28,7 @@
 <div class="legend small"><span><i class="on"></i>Energized</span><span><i></i>De-energized</span><span>C closed · O open · ? intermediate · dashed: command in progress · red: failed or lockout</span></div>
 <output id="message" aria-live="polite"></output></section>
 <aside class="sidebar">
+<section class="card" id="iedCard" hidden><h2>Bay IEDs</h2><div class="stack small" id="ieds"></div></section>
 <section class="card"><h2>Supervisor</h2><div class="stack">
 <div class="row"><span>Automatic outage recovery</span><button data-act="auto"></button></div>
 <div class="row"><span>Sequence</span><strong id="seqName"></strong></div>
@@ -45,7 +46,7 @@
 </aside>
 </div>
 <section class="card feed"><h2>Sequence of events</h2><table><thead><tr><th>Sim time s</th><th>Origin</th><th>Event</th><th>Request</th></tr></thead><tbody id="events"></tbody></table></section>
-<p class="small">Training model with discrete energized states and an active-power balance. No protection coordination, fault current, inverter dynamics or earthing study. Real GOOSE and MMS arrive in later increments.</p>
+<p class="small">Training model with discrete energized states and an active-power balance. No protection coordination, fault current, inverter dynamics or earthing study. Utility, motor, transformer and microgrid-incomer IEDs are optional; other bays are modelled in the plant.</p>
 </main>
 <script>
 'use strict';
@@ -153,6 +154,9 @@ function render(s){
  panel('faults', [['load_bus','Load bus'],['micro_bus','Microgrid bus'],['transformer','Transformer']].map(([z,l])=>{
    const action = !s.lockouts[z]?['fault','Inject fault']:s.faults[z]?['clear_fault','Clear cause']:['reset_lockout','Reset lockout'];
    return '<div class="row"><span'+(s.lockouts[z]?' class="bad"':'')+'>'+l+(s.lockouts[z]?' locked out':'')+'</span><button data-key="'+z+'" data-zone="'+z+'" data-do="'+action[0]+'">'+action[1]+'</button></div>';}).join(''));
+ $('iedCard').hidden = !s.station;
+ if(s.station) panel('ieds', '<div>Peer link: '+esc(s.station.mode)+'</div>'+Object.entries(s.station.ieds).map(([name,r])=>
+   '<div class="row"><span>'+esc(name)+'</span><strong class="'+(r.up&&r.peer==='1'&&r.field?'':'bad')+'">'+(r.up?'MMS up':'MMS down')+' · '+(r.peer==='1'?'peer valid':'peer unavailable')+(r.field?'':' · no field data')+'</strong></div>').join('')+(Object.values(s.station.ieds).some(r=>r.lockout==='1')?'<div class="row"><span class="bad">A bay reports a lockout</span><span class="actions"><button data-key="rl" data-zone="load_bus" data-do="reset_lockout">Reset load bus</button><button data-key="rm" data-zone="micro_bus" data-do="reset_lockout">Reset microgrid bus</button></span></div>':'')+(s.station.iec104?'<div class="row"><span>IEC 104 control centre</span><strong>'+Object.entries(s.station.iec104).map(([k,v])=>esc(k+' '+v)).join(' · ')+'</strong></div>':''));
  const newest = s.events.length ? s.events[0].seq+':'+s.events[0].t : '';
  if(newest!==lastEvent){
   lastEvent = newest;

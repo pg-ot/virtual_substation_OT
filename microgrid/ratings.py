@@ -60,14 +60,19 @@ DG_STEP_KW = 15.0
 DG_MIN_KW = 9.0
 DG_FUEL_L = 100.0
 DG_L_PER_KWH = 0.3
+DG_FUEL_LOW_L = 20.0      # fuel alarm
 DG_START_S = 15.0
 DG_COOLDOWN_S = 30.0
 
 UPS_KWH = 3.0
 UPS_RECHARGE_KW = 2.0
+UPS_LOW_KWH = 0.6        # charge alarm, 20 %
 
 OPERATE_S = 0.2          # nominal breaker travel
 FEEDBACK_TIMEOUT_S = 2.0  # command fails if feedback has not arrived
+IED_RESPONSE_S = 8.0     # supervisor deadline for an IED command to terminate
+IED_READY_S = 3.0        # supervisor wait for an IED to report its close permissive
+FAULT_CLEAR_S = 1.5      # a bus fault still energized after this is an alarm
 SYNC_S = 2.0             # scripted synchronism check
 OVERLOAD_TRIP_S = 10.0   # above continuous rating
 SHORT_TRIP_S = 1.0       # above short-term rating

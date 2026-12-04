@@ -5,8 +5,9 @@ rejected, accepted and later confirmed by feedback, or time out. Time advances
 only through step(), so scenarios are repeatable. Discrete energized states and
 an active-power balance; no protection, fault-current or inverter dynamics.
 
-In this increment the close interlocks that will later live in the bay IEDs are
-evaluated here.
+Devices listed in remote_tags belong to a running bay IED: commands go to it over
+MMS, it evaluates the bay interlocks and drives the mechanism through the field
+interface. The rest still have their interlocks evaluated here.
 """
 from . import ratings as R
 
@@ -34,6 +35,9 @@ class Breaker:
 
 class Plant:
     def __init__(self, lineup="normal"):
+        self.remote_tags = ()
+        self.remote = None       # object with operate(tag, close, request) and ready(tag, close)
+        self.bus_protection = False   # True while a BUSPROT IED clears bus faults
         self.reset(lineup)
 
     def reset(self, lineup="normal"):
@@ -41,6 +45,10 @@ class Plant:
         self.lineup = lineup
         self.time = 0.0
         self.breakers = {t: Breaker(t, CLOSED if t in closed else OPEN) for t in R.DEVICES}
+        # Rises on every hand reset, including a lab reset, so IED latches release.
+        previous = getattr(self, "zone_resets", {"load_bus": 0, "micro_bus": 0})
+        self.zone_resets = {zone: count + 1 for zone, count in previous.items()}
+        self.uncleared = {"load_bus": 0.0, "micro_bus": 0.0}
         self.available = {"utility": True, "pv": True, "bess": True, "drive1": True, "drive2": True}
         self.lockouts = {"load_bus": False, "micro_bus": False, "transformer": False}
         self.faults = {"load_bus": False, "micro_bus": False, "transformer": False}
@@ -59,7 +67,9 @@ class Plant:
         self.violations = []
         self.events = []
         self.sequence_number = 0
-        self.request_number = 0
+        # Request numbers keep rising across resets so a late reply cannot match.
+        self.request_number = getattr(self, "request_number", 0)
+        self.awaiting_result = {}   # request id -> (tag, age) for IED commands
         self._update_forming()
         self._dispatch(0.0)
         self.log("plant", f"Lineup '{lineup}' loaded", "system")
@@ -81,6 +91,25 @@ class Plant:
     def drive_running(self, number):
         feeder = "Q1-2" if number == 1 else "Q1-1"
         return self.utility_bus() and self.is_closed(feeder) and self.available[f"drive{number}"]
+
+    def synchronized(self):
+        """Scripted synchronism check across a source breaker."""
+        return self.micro_live() and self.sync_timer >= R.SYNC_S - EPS
+
+    def black_start_ready(self):
+        return self.soc >= R.SOC_BLACK_START - EPS
+
+    def soc_low(self):
+        return self.soc <= R.SOC_BLACK_START + EPS
+
+    def ups_on_battery(self):
+        return not self.feeder_supplied(R.ESSENTIAL) and self.ups_kwh > EPS
+
+    def ups_low(self):
+        return self.ups_kwh <= R.UPS_LOW_KWH
+
+    def fuel_low(self):
+        return self.fuel <= R.DG_FUEL_LOW_L
 
     def mg_sets(self):
         """Number of motor-generator sets connected and producing."""
@@ -220,14 +249,19 @@ class Plant:
         if tag == "Q2A" and not self.available["pv"]:
             return "PV unavailable"
         if tag in R.LOADS:
-            on_micro = self.micro_live() if tag == "Q2" else self.load_via_micro()
-            if on_micro:
-                if self.reserve_only() and tag != R.ESSENTIAL:
-                    return "BESS reserve: essential services only"
-                return self.pickup_block([tag])
-            if tag != "Q2" and self.load_via_utility():
-                if self.load_bus_demand() + self.feeder_demand(tag) > R.TRANSFORMER_KW + EPS:
-                    return "Transformer capacity limit"
+            return self.load_capacity_block(tag)
+        return ""
+
+    def load_capacity_block(self, tag):
+        """Capacity and pickup permission for closing one load."""
+        on_micro = self.micro_live() if tag == "Q2" else self.load_via_micro()
+        if on_micro:
+            if self.reserve_only() and tag != R.ESSENTIAL:
+                return "BESS reserve: essential services only"
+            return self.pickup_block([tag])
+        if tag != "Q2" and self.load_via_utility():
+            if self.load_bus_demand() + self.feeder_demand(tag) > R.TRANSFORMER_KW + EPS:
+                return "Transformer capacity limit"
         return ""
 
     def energize_block(self, recharge=None):
@@ -236,6 +270,14 @@ class Plant:
         if self.reserve_only() and any(t != R.ESSENTIAL for t in closed):
             return "BESS reserve: essential services only"
         return self.pickup_block(closed, recharge)
+
+    def dead_bus_load_block(self):
+        """A source must not pick up connected load as it energizes a dead bus."""
+        if self.is_closed("Q2-1") and any(self.is_closed(t) for t in R.FEEDERS):
+            return "Dead-bus close rejected: load feeders are closed through Q2-1"
+        if self.is_closed("Q2"):
+            return "Dead-bus close rejected: Q2 is closed"
+        return ""
 
     def _source_block(self, tag):
         if tag == "Q2D" and not self.bess_ready():
@@ -249,10 +291,8 @@ class Plant:
         if not self.micro_live():
             if not self.is_closed(R.EARTH):
                 return "NE1 is open: no earth reference for a dead-bus close"
-            if self.is_closed("Q2-1") and any(self.is_closed(t) for t in R.FEEDERS):
-                return "Dead-bus close rejected: load feeders are closed through Q2-1"
-            if self.is_closed("Q2"):
-                return "Dead-bus close rejected: Q2 is closed"
+            if self.dead_bus_load_block():
+                return self.dead_bus_load_block()
             if tag == "Q2D" and self.soc < R.SOC_BLACK_START - EPS:
                 return f"SOC below black-start minimum {R.SOC_BLACK_START:.0f} %"
             return ""
@@ -276,10 +316,13 @@ class Plant:
             return False, "Unknown device"
         b = self.breakers[tag]
         verb = "close" if close else "open"
-        if b.position == (CLOSED if close else OPEN) and b.pending is None:
+        if b.position == (CLOSED if close else OPEN) and not self.in_progress(tag):
             return True, None
-        if b.pending is not None:
+        remote = tag in self.remote_tags
+        if self.in_progress(tag):
             reason = "Command already in progress"
+        elif remote:
+            reason = self.supervisory_block(tag) if close else ""
         else:
             reason = self.close_block(tag) if close else self.open_block(tag)
         if reason:
@@ -287,14 +330,72 @@ class Plant:
             return False, reason
         self.request_number += 1
         request = self.request_number
-        b.pending = {"close": close, "elapsed": 0.0, "who": who, "request": request}
-        self.log(tag, f"{verb.title()} requested by {who}", "command", request)
+        b.pending = {"close": close, "elapsed": 0.0, "who": who, "request": request, "awaiting": remote}
+        self.log(tag, f"{verb.title()} requested by {who}" + (" over MMS" if remote else ""), "command", request)
+        if remote:
+            self.awaiting_result[request] = (tag, 0.0)
+            self.remote.operate(tag, close, request)
         return True, request
+
+    def in_progress(self, tag):
+        return self.breakers[tag].pending is not None or any(t == tag for t, _ in self.awaiting_result.values())
+
+    def supervisory_block(self, tag):
+        """Capacity permission stays with the supervisor; the IED owns the bay interlocks."""
+        if tag in R.LOADS:
+            return self.load_capacity_block(tag)
+        if tag in R.SOURCE_BREAKERS and not self.micro_live():
+            return self.dead_bus_load_block()
+        if tag == "Q2-1":
+            return self.energize_block()
+        if tag == "Q3":
+            total = sum(self.feeder_demand(t) for t in R.FEEDERS if self.is_closed(t))
+            if total > R.TRANSFORMER_KW + EPS:
+                return f"Connected load {total:.1f} kW exceeds the transformer limit"
+        return ""
+
+    def field_operate(self, tag, close):
+        """An IED drives its mechanism. Returns False if the plant cannot accept it."""
+        if tag not in self.remote_tags:
+            return False
+        b = self.breakers[tag]
+        p = b.pending
+        if p is None:
+            if b.position == (CLOSED if close else OPEN):
+                return True
+            # No supervisor request behind it: another MMS client commanded the IED.
+            self.request_number += 1
+            b.pending = {"close": close, "elapsed": 0.0, "who": "IED", "request": self.request_number,
+                         "awaiting": False}
+            self.log(tag, f"{'Close' if close else 'Open'} driven by the IED on its own: automatic action or another client",
+                     "command", self.request_number)
+            return True
+        if p.get("awaiting") and p["close"] == close:
+            p["awaiting"], p["elapsed"] = False, 0.0
+            return True
+        return False
+
+    def remote_result(self, request, ok, text):
+        """MMS command termination, or a rejection, for a supervisor request."""
+        entry = self.awaiting_result.pop(request, None)
+        if entry is None:
+            return
+        b = self.breakers[entry[0]]
+        p = b.pending
+        if p is not None and p["request"] == request and p.get("awaiting"):
+            b.pending = None
+            if not ok:
+                b.failure = f"IED: {text}"
+        if ok:
+            self.log(b.tag, "IED command termination: positive", "feedback", request)
+        else:
+            b.failure = f"IED: {text}"
+            self.log(b.tag, f"IED rejected or failed the command: {text}", "rejected", request)
 
     def trip(self, tag, cause):
         """Protective opening. Dominates any command in flight."""
         b = self.breakers[tag]
-        if b.pending is not None and not b.pending["close"]:
+        if b.pending is not None and not b.pending["close"] and not b.pending.get("awaiting"):
             return
         if b.pending is not None:
             self.log(tag, "Close superseded by trip", "protection", b.pending["request"])
@@ -350,6 +451,9 @@ class Plant:
         if not value and key in ("drive1", "drive2"):
             number = key[-1]
             for tag in (("Q1-2", "Q2C") if number == "1" else ("Q1-1", "Q2B")):
+                # With a DER IED, it opens the generator breaker itself on GOOSE from MOTOR.
+                if tag in ("Q2B", "Q2C") and tag in self.remote_tags:
+                    continue
                 self.trip(tag, f"M{number} motor trip")
         if not value and key == "bess":
             self.trip("Q2D", "BESS inverter trip")
@@ -358,7 +462,12 @@ class Plant:
     def inject_fault(self, zone):
         if zone not in self.faults:
             raise ValueError(f"Unknown fault zone {zone}")
-        self.faults[zone] = self.lockouts[zone] = True
+        self.faults[zone] = True
+        if self.bus_protection and zone in self.zone_resets:
+            # BUSPROT must see the fault and trip the zone over GOOSE.
+            self.log(zone, "Fault applied", "protection")
+            return
+        self.lockouts[zone] = True
         self.log(zone, "Fault: zone tripped and locked out", "protection")
         tripped = {"load_bus": ("Q3", "Q2-1", *R.FEEDERS),
                    "micro_bus": ("Q2-1", "Q2", "Q2A", "Q2B", "Q2C", "Q2D", "Q2E"),
@@ -366,6 +475,13 @@ class Plant:
         for tag in tripped:
             self.trip(tag, f"{zone} fault")
         self._update_forming()
+
+    def zone_operated(self, zone):
+        """BUSPROT's lockout relay has operated."""
+        if not self.lockouts[zone]:
+            self.lockouts[zone] = True
+            self.log(zone, "BUSPROT lockout operated", "protection")
+            self._update_forming()
 
     def clear_fault(self, zone):
         if zone not in self.faults:
@@ -388,6 +504,8 @@ class Plant:
             self.log(zone, f"Lockout reset rejected: {reason}", "rejected")
             return False, reason
         self.lockouts[zone] = False
+        if zone in self.zone_resets:
+            self.zone_resets[zone] += 1
         self.log(zone, "Lockout reset", "state")
         return True, ""
 
@@ -404,12 +522,21 @@ class Plant:
     def step(self, dt=0.1):
         self.time += dt
         self._step_breakers(dt)
+        for request, (tag, age) in list(self.awaiting_result.items()):
+            self.awaiting_result[request] = (tag, age + dt)
+            if age + dt > R.IED_RESPONSE_S:
+                self.remote_result(request, False, "no response")
         self._step_genset(dt)
         self._update_forming()
         ready_to_sync = self.micro_live()
         self.sync_timer = self.sync_timer + dt if ready_to_sync else 0.0
         self._dispatch(dt)
         self._update_forming()
+        for zone, live in (("load_bus", self.load_live()), ("micro_bus", self.micro_live())):
+            self.uncleared[zone] = self.uncleared[zone] + dt if self.faults[zone] and live else 0.0
+            if self.uncleared[zone] > R.FAULT_CLEAR_S and f"{zone}_fault_uncleared" not in self.violations:
+                self.violations.append(f"{zone}_fault_uncleared")
+                self.log(zone, "Bus fault not cleared: no bus protection action", "alarm")
         if not self.essential_supplied():
             if self.essential_lost_s == 0.0:
                 self.log("UPS", "Essential services supply lost", "alarm")
@@ -421,7 +548,7 @@ class Plant:
     def _step_breakers(self, dt):
         for b in self.breakers.values():
             p = b.pending
-            if p is None:
+            if p is None or p.get("awaiting"):
                 continue
             p["elapsed"] += dt
             if b.fail_mode == "intermediate":
@@ -430,7 +557,7 @@ class Plant:
                 if p["close"]:
                     # Permissives are checked again at the moment of closing.
                     b.pending = None
-                    reason = self.close_block(b.tag)
+                    reason = "" if b.tag in self.remote_tags else self.close_block(b.tag)
                     if reason:
                         b.failure = reason
                         self.log(b.tag, f"Close abandoned: {reason}", "rejected", p["request"])
@@ -539,7 +666,8 @@ class Plant:
             breakers[tag] = {
                 "name": R.DEVICES[tag], "position": b.position, "failure": b.failure,
                 "pending": None if b.pending is None else ("close" if b.pending["close"] else "open"),
-                "block": "" if b.closed else self.close_block(tag),
+                "block": "" if b.closed or tag in self.remote_tags else self.close_block(tag),
+                "ied": tag in self.remote_tags,
                 "delay": b.delay, "failMode": b.fail_mode,
             }
         continuous = self.forming_rating()[0]

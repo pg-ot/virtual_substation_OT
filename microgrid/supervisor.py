@@ -157,10 +157,16 @@ class Supervisor:
         p = self.plant
         wanted = [t for t in tags if p.breakers[t].position != ("closed" if close else "open")]
         for tag in wanted:
+            if close and tag in p.remote_tags:
+                # Act on the IED's reported permissive. If it never comes, ask anyway
+                # so the IED states its reason.
+                start = p.time
+                while not p.remote.ready(tag, close) and p.time - start < R.IED_READY_S:
+                    yield
             accepted, reason = p.command(tag, close, "supervisor")
             if not accepted:
                 raise Hold(f"{tag}: {reason}")
-        while any(p.breakers[t].pending for t in wanted):
+        while any(p.in_progress(t) for t in wanted):
             yield
         for tag in wanted:
             if p.breakers[tag].position != ("closed" if close else "open"):

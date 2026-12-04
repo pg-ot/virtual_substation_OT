@@ -6,3 +6,4 @@
 /training/kali/attacks/*.sh text eol=lf
 /training/kali/desktop/**/*.desktop text eol=lf
 /training/kali/desktop/*.desktop text eol=lf
+/microgrid/ied/*.sh text eol=lf

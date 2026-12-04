@@ -1,6 +1,8 @@
 """HTTP API, server-sent events and the HMI page. Standard library only.
 
     python -m microgrid.server [--port 8095] [--lineup normal] [--speed 1]
+    python -m microgrid.server --ieds bench
+    sh microgrid/ied/netlab.sh serve          (Linux: virtual station network, real GOOSE)
 
 Binds to loopback. There is no authentication: operator and scenario requests
 share one endpoint, so do not expose it to participants or a shared network.
@@ -25,6 +27,19 @@ class Service:
         self.lock = threading.Lock()
         self.speed = speed
         self.running = True
+        self.station = None
+
+    def attach_ieds(self, **options):
+        """Hand TRANSFORMER and MICRO_IN bays to real IED processes (real time only)."""
+        from .station import Station
+        self.speed = 1.0
+        self.station = Station(self.lab.plant, self.lock, **options)
+
+    def close(self):
+        self.running = False
+        if self.station:
+            self.station.close()
+            self.station = None
 
     def clock(self):
         """Advance simulation time against the monotonic clock in fixed ticks."""
@@ -42,7 +57,8 @@ class Service:
 
     def snapshot(self):
         with self.lock:
-            return {**self.lab.snapshot(), "speed": self.speed}
+            return {**self.lab.snapshot(), "speed": self.speed,
+                    "station": self.station.snapshot() if self.station else None}
 
     def request(self, data):
         with self.lock:
@@ -50,6 +66,8 @@ class Service:
                 value = float(data.get("value"))
                 if not 1 <= value <= 600:
                     raise ValueError("speed must be between 1 and 600")
+                if self.station and value != 1:
+                    return False, "IEDs run in real time: speed stays at 1x"
                 self.speed = value
                 return True, ""
             return self.lab.request(data)
@@ -123,13 +141,26 @@ def make_handler(service):
     return Handler
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Virtual microgrid lab, Increment 1")
     parser.add_argument("--port", type=int, default=8095)
     parser.add_argument("--lineup", choices=sorted(R.LINEUPS), default="normal")
     parser.add_argument("--speed", type=float, default=1.0, help="simulated seconds per second")
-    args = parser.parse_args()
+    parser.add_argument("--ieds", choices=("none", "bench", "netns"), default="none",
+                        help="run the bay IEDs; 'bench' peer link is not GOOSE, 'netns' needs netlab")
+    parser.add_argument("--iec104", action="store_true",
+                        help="also run the monitoring-only IEC 104 gateway and control centre (needs --ieds)")
+    args = parser.parse_args(argv)
     service = Service(args.lineup, args.speed)
+    if args.ieds != "none":
+        wiring = None
+        if args.ieds == "netns":
+            from .netlab import Netns
+            wiring = Netns()
+        try:
+            service.attach_ieds(wiring=wiring, iec104=args.iec104)
+        except OSError as error:
+            parser.error(str(error))
     threading.Thread(target=service.clock, daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(service))
     server.daemon_threads = True
@@ -139,7 +170,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        service.running = False
+        service.close()
         server.server_close()
 
 
